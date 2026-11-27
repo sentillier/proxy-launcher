@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+<title>Proxy Launcher</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="platform-unknown lang-zh">
+<div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="grain" aria-hidden="true"></div>
+
+<div class="chassis">
+  <header class="rail">
+    <div class="plate">
+      <h1 class="plate-model">PROXY·LAUNCHER <em>MK-1</em></h1>
+      <p class="plate-cn" id="plateCn">代理注入启动器</p>
+      <p class="plate-sub" data-i18n="subtitle">进程级多应用代理注入器</p>
+    </div>
+    <div class="rail-right">
+      <span class="chip" id="osChip">—</span>
+      <span class="chip ghost" id="revChip">REV —</span>
+      <div class="seg" id="langSeg" role="group" aria-label="语言 / Language">
+        <button type="button" data-lang="zh">中</button>
+        <button type="button" data-lang="en">EN</button>
+      </div>
+      <div class="seg" id="themeSeg" role="group" aria-label="主题 / Theme">
+        <button type="button" data-theme="auto" title="跟随系统" aria-label="跟随系统">◐</button>
+        <button type="button" data-theme="light" title="浅色" aria-label="浅色">☀</button>
+        <button type="button" data-theme="dark" title="深色" aria-label="深色">☾</button>
+      </div>
+      <span class="winctl" id="winctl">
+        <button type="button" data-act="minimize" data-i18n-title="win.min" aria-label="minimize">–</button>
+        <button type="button" data-act="maximize" id="btnMax" data-i18n-title="win.max" aria-label="maximize">▢</button>
+        <button type="button" data-act="fullscreen" id="btnFull" data-i18n-title="win.full" aria-label="fullscreen">⤢</button>
+        <button type="button" data-act="close" data-i18n-title="win.close" aria-label="close">×</button>
+      </span>
+    </div>
+  </header>
+
+  <section class="scope glass" aria-label="隧道连通性与全局代理">
+    <div class="scope-header">
+      <div class="etiquette">TUNNEL &amp; DIAGNOSTICS<span class="cn" data-i18n="g.tunnel">／ 隧道与网络诊断</span></div>
+      <div class="scope-acts">
+        <button type="button" class="btn-copy btn-icon" id="btnToggleIp" data-i18n-title="toggleIp" aria-label="Toggle IP Visibility"></button>
+        <button type="button" class="btn-copy" id="btnDiagnose" data-i18n="reDiagnose">测速 / 刷新 IP</button>
+      </div>
+    </div>
+    <div class="tunnel">
+      <div class="node" id="nodeLocal" data-state="idle">
+        <span class="node-main">LOCAL</span>
+        <span class="node-sub mono" id="localIpReadout">127.0.0.1</span>
+      </div>
+      <div class="wire"><i class="pulse p1"></i><i class="pulse p2"></i></div>
+      <div class="node" id="nodeProxy" data-state="idle">
+        <span class="node-main" id="proxyReadout">:—</span>
+        <span class="node-sub mono" id="proxyKindReadout" data-i18n="node.proxyIdle">未探测</span>
+      </div>
+      <div class="wire"><i class="pulse p3"></i><i class="pulse p4"></i></div>
+      <div class="lanes">
+        <div class="lane" id="laneGoogle" data-state="idle">
+          <span class="lane-tag">GOOGLE</span>
+          <span class="lane-host">accounts.google.com</span>
+          <span class="lane-rtt mono" id="rttGoogle">—</span>
+        </div>
+        <div class="lane" id="laneGithub" data-state="idle">
+          <span class="lane-tag">GITHUB</span>
+          <span class="lane-host">github.com</span>
+          <span class="lane-rtt mono" id="rttGithub">—</span>
+        </div>
+        <div class="lane" id="laneCloudflare" data-state="idle">
+          <span class="lane-tag">CLOUDFLARE</span>
+          <span class="lane-host">1.1.1.1</span>
+          <span class="lane-rtt mono" id="rttCloudflare">—</span>
+        </div>
+        <div class="lane" id="laneOpenai" data-state="idle">
+          <span class="lane-tag">OPENAI</span>
+          <span class="lane-host">api.openai.com</span>
+          <span class="lane-rtt mono" id="rttOpenai">—</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="proxy-strip" id="ch01" data-state="idle">
+      <div class="ps-row">
+        <i class="lamp" aria-hidden="true"></i>
+        <span class="ps-tag mono">CH01 PROXY</span>
+        <span class="ps-val mono" id="ch01Value">—</span>
+        <span class="ps-meta mono" id="ch01Meta"></span>
+        <div class="ps-acts">
+          <button type="button" class="btn-copy" id="btnRetarget" data-i18n="reprobe">重新探测</button>
+          <button type="button" class="btn-copy" id="btnProxyManual" data-i18n="manual">手动指定</button>
+          <button type="button" class="pf-toggle" id="preflightToggle" role="switch" aria-checked="true" data-i18n-title="pf.tip">
+            <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
+          </button>
+        </div>
+      </div>
+      <div class="ch-form" id="proxyForm" hidden>
+        <input class="input mono" id="proxyInput" type="text" data-i18n-ph="proxyPlaceholder" spellcheck="false">
+        <button type="button" class="btn" id="proxyApply" data-i18n="apply">写入</button>
+        <button type="button" class="btn ghost" id="proxyClear" data-i18n="clear">清除</button>
+      </div>
+    </div>
+
+    <p class="hint-mac" id="hintMac"><span data-i18n="hintMacA"></span><code>xattr -d com.apple.quarantine</code><span data-i18n="hintMacB"></span></p>
+  </section>
+
+  <main class="deck" aria-label="多应用注入与启动">
+    <div class="deck-head">
+      <div class="etiquette">LAUNCH DECK<span class="cn" data-i18n="g.deck">／ 多应用注入与启动</span></div>
+      <div class="deck-acts">
+        <button type="button" class="btn-copy btn-primary" id="btnAddApp" data-i18n="app.add">+ 新增</button>
+        <button type="button" class="btn-copy" id="btnImportApps" data-i18n="app.import">导入</button>
+        <button type="button" class="btn-copy" id="btnExportApps" data-i18n="app.export">导出</button>
+      </div>
+    </div>
+    <div class="deck-grid" id="deckGrid"></div>
+  </main>
+
+  <section class="envmap glass" aria-label="注入变量预览">
+    <div class="env-header">
+      <div class="etiquette">INJECTION MAP<span class="cn" id="envTitleCn">／ 将写入子进程环境</span></div>
+      <div class="copy-bar" id="copyBar"></div>
+    </div>
+    <div class="env-grid" id="envGrid"></div>
+    <div class="args-preview mono" id="argsPreview"></div>
+    <p class="env-note" data-i18n="envNote"></p>
+  </section>
+
+  <aside class="console glass" aria-label="日志">
+    <div class="etiquette">CONSOLE<span class="cn" data-i18n="g.console">／ 日志</span></div>
+    <div class="console-body mono" id="consoleBody"></div>
+    <div class="console-foot mono">
+      <span data-i18n="foot1">仅向当前启动的目标进程树注入代理</span>
+      <span data-i18n="foot2">不开 TUN · 不改系统代理</span>
+      <span class="foot-keys" data-i18n="footKeys">F11 全屏 · 双击标题栏最大化</span>
+    </div>
+  </aside>
+</div>
+
+<div class="modal-backdrop" id="appModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-card glass">
+    <div class="modal-head">
+      <h2 class="modal-title" id="modalTitle" data-i18n="modal.addTitle">新增应用配置</h2>
+      <button type="button" class="btn-copy" id="btnModalClose" aria-label="Close">×</button>
+    </div>
+
+    <div class="modal-section">
+      <span class="field-label" data-i18n="modal.templates">快捷模板（按需填入）</span>
+      <div class="template-bar" id="templateBar"></div>
+      <p class="field-hint mono" id="templateHint"></p>
+    </div>
+
+    <div class="modal-grid">
+      <label class="field">
+        <span class="field-label" data-i18n="modal.name">应用名称</span>
+        <input class="input" id="fName" type="text" data-i18n-ph="modal.namePh" spellcheck="false">
+      </label>
+
+      <div class="field">
+        <span class="field-label" data-i18n="modal.kind">应用类型</span>
+        <div class="seg" id="fKindSeg" role="group">
+          <button type="button" data-kind="desktop" aria-pressed="true" data-i18n="modal.kindDesktop">桌面客户端</button>
+          <button type="button" data-kind="cli" aria-pressed="false" data-i18n="modal.kindCli">终端 CLI</button>
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="modal.path">可执行文件路径</span>
+        <div class="path-row">
+          <input class="input mono" id="fPath" type="text" data-i18n-ph="modal.pathPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickPath" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="fBundleHint" hidden></p>
+      </div>
+
+      <div class="field field-full" id="fChromiumRow">
+        <label class="switch-row">
+          <input type="checkbox" id="fChromium" checked>
+          <span data-i18n="modal.chromium">自动注入 Chromium 代理参数（--proxy-server / --proxy-bypass-list）</span>
+        </label>
+      </div>
+
+      <label class="field field-full">
+        <span class="field-label" data-i18n="modal.args">自定义启动参数（空格或换行分隔，支持引号）</span>
+        <textarea class="input mono textarea-sm" id="fArgs" rows="2" data-i18n-ph="modal.argsPh" spellcheck="false"></textarea>
+      </label>
+
+      <label class="field field-full">
+        <span class="field-label" data-i18n="modal.env">自定义额外环境变量（每行 KEY=VALUE）</span>
+        <textarea class="input mono textarea-sm" id="fEnv" rows="3" data-i18n-ph="modal.envPh" spellcheck="false"></textarea>
+      </label>
+    </div>
+
+    <p class="modal-err mono" id="modalErr" hidden></p>
+
+    <div class="modal-foot">
+      <button type="button" class="btn danger" id="btnModalDelete" hidden data-i18n="modal.delete">删除应用</button>
+      <div class="modal-foot-right">
+        <button type="button" class="btn ghost" id="btnModalCancel" data-i18n="modal.cancel">取消</button>
+        <button type="button" class="btn" id="btnModalSave" data-i18n="modal.save">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
