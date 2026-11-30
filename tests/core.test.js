@@ -8,6 +8,7 @@ const Config = require('../src/core/config');
 const appResolve = require('../src/core/app-resolve');
 const launch = require('../src/core/launch');
 const proxy = require('../src/core/proxy');
+const mihomo = require('../src/core/mihomo');
 
 test('Config CRUD, launched tracking, and JSON import/export', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-cfg-'));
@@ -225,4 +226,90 @@ test('proxy.js generalized targets and candidate deduplication', () => {
   assert.equal(ports.filter(p => p === 7897).length, 1);
   assert.equal(cands[0].origin, 'manual');
   assert.equal(cands[1].port, 8888);
+
+  const strictCands = proxy.buildCandidates('http://127.0.0.1:7890', [
+    { host: '127.0.0.1', port: 7897, scheme: 'http', origin: 'system proxy' },
+  ], { strict: true, origin: 'mihomo' });
+  assert.deepEqual(strictCands.map(c => ({ port: c.port, origin: c.origin })), [
+    { port: 7890, origin: 'mihomo' },
+  ]);
+  assert.deepEqual(proxy.buildCandidates('', undefined, { strict: true }), []);
+});
+
+test('Config mihomo defaults, sanitization, and runtime persistence', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-mihomo-cfg-'));
+  try {
+    const cfg = new Config(tmpDir);
+    assert.equal(cfg.data.proxyMode, 'mihomo');
+    assert.equal(cfg.data.mihomo.port, 7890);
+    assert.equal(cfg.data.mihomo.ctrlPort, 19090);
+    assert.equal(cfg.data.mihomo.stopOnQuit, false);
+
+    cfg.setMihomo({ port: 7890, ctrlPort: 7890, sourceType: 'file', localConfigPath: '/tmp/a.yaml', stopOnQuit: true });
+    assert.equal(cfg.data.mihomo.port, 7890);
+    assert.notEqual(cfg.data.mihomo.ctrlPort, 7890);
+    assert.equal(cfg.data.mihomo.sourceType, 'file');
+    assert.equal(cfg.data.mihomo.stopOnQuit, true);
+
+    cfg.set({ proxyMode: 'external' });
+    const reloaded = new Config(tmpDir);
+    assert.equal(reloaded.data.proxyMode, 'external');
+    assert.equal(reloaded.data.mihomo.localConfigPath, '/tmp/a.yaml');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('mihomo.js clash verge filtering, yaml validation, runtime overrides, and web ui url', () => {
+  assert.equal(mihomo.isClashVergePath('/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo'), true);
+  assert.equal(mihomo.isClashVergePath('/opt/homebrew/bin/mihomo'), false);
+
+  const rejected = mihomo.detectBinary('/Applications/Clash Verge.app/Contents/MacOS/verge-mihomo', 'darwin');
+  assert.equal(rejected.found, false);
+  assert.equal(rejected.source, 'rejected_clash_verge');
+
+  assert.equal(mihomo.validateSubscriptionYaml('<html>403 Forbidden</html>').ok, false);
+  assert.equal(mihomo.validateSubscriptionYaml('mixed-port: 7897\n').ok, false);
+  assert.equal(mihomo.validateSubscriptionYaml('proxies:\n  - name: US\n    type: ss\nrules:\n  - MATCH,DIRECT\n').ok, true);
+
+  const rawYaml = [
+    '---',
+    'mixed-port: 7897',
+    'allow-lan: true',
+    'external-controller: 0.0.0.0:9090',
+    'secret: "old"',
+    'tun:',
+    '  enable: true',
+    '  stack: system',
+    'proxies:',
+    '  - name: NodeA',
+    '    type: trojan',
+    'rules:',
+    '  - MATCH,NodeA',
+  ].join('\n');
+
+  const out = mihomo.buildRuntimeYaml(rawYaml, {
+    port: 7890,
+    ctrlPort: 19090,
+    secret: 'pl_test"123',
+    uiDirName: 'ui',
+  });
+
+  assert.match(out, /^# Auto-generated/m);
+  assert.match(out, /^mixed-port: 7890$/m);
+  assert.match(out, /^allow-lan: false$/m);
+  assert.match(out, /^external-controller: 127\.0\.0\.1:19090$/m);
+  assert.match(out, /^secret: "pl_test\\"123"$/m);
+  assert.match(out, /^external-ui: "ui"$/m);
+  assert.match(out, /^tun:\n  enable: false$/m);
+  assert.doesNotMatch(out, /7897/);
+  assert.doesNotMatch(out, /0\.0\.0\.0:9090/);
+  assert.doesNotMatch(out, /enable: true/);
+  assert.match(out, /name: NodeA/);
+  assert.match(out, /MATCH,NodeA/);
+
+  const localUrl = mihomo.buildWebUiUrl({ ctrlPort: 19090, secret: 'abc', local: true });
+  assert.equal(localUrl, 'http://127.0.0.1:19090/ui/#/setup?http=true&hostname=127.0.0.1&port=19090&secret=abc');
+  const onlineUrl = mihomo.buildWebUiUrl({ ctrlPort: 19090, secret: 'abc', local: false });
+  assert.equal(onlineUrl, 'https://metacubex.github.io/metacubexd/#/setup?http=true&hostname=127.0.0.1&port=19090&secret=abc');
 });

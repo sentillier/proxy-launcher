@@ -6,9 +6,11 @@ const Config = require('./core/config');
 const appResolve = require('./core/app-resolve');
 const proxy = require('./core/proxy');
 const launch = require('./core/launch');
+const mihomo = require('./core/mihomo');
 
 let win = null;
 let cfg = null;
+let mihomoMgr = null;
 let lastBestProxy = null;
 let proxyScanInFlight = null;
 let lastProxyScanAt = 0;
@@ -78,10 +80,54 @@ function processStatus() {
           };
         }
       }
-      return { byAppId };
+      const mihomoStatus = mihomoMgr
+        ? await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list)
+        : null;
+      return { byAppId, mihomoStatus };
     })().finally(() => { statusInFlight = null; });
   }
   return statusInFlight;
+}
+
+function invalidateProxyCache() {
+  lastBestProxy = null;
+  lastProxyScanAt = 0;
+  lastPreflight = null;
+}
+
+async function scanActiveProxy(onEach) {
+  if (cfg.data.proxyMode === 'mihomo') {
+    const list = await launch.listProcesses();
+    const st = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+    if (!st.running) {
+      lastBestProxy = null;
+      lastProxyScanAt = 0;
+      return { best: null, results: [], mihomoStatus: st, lockedReason: 'stopped' };
+    }
+    if (st.pid && (!cfg.data.mihomoRuntime || cfg.data.mihomoRuntime.pid !== st.pid)) {
+      cfg.setMihomoRuntime({
+        pid: st.pid,
+        at: Date.now(),
+        bootAt: bootTime(),
+        port: st.port,
+        ctrlPort: st.ctrlPort,
+      });
+    }
+    const targetUrl = `http://127.0.0.1:${st.port}`;
+    const scanRes = await proxy.scan(targetUrl, onEach, { strict: true, origin: 'mihomo' });
+    lastBestProxy = scanRes.best;
+    lastProxyScanAt = scanRes.best ? Date.now() : 0;
+    return {
+      ...scanRes,
+      mihomoStatus: st,
+      lockedReason: scanRes.best ? null : 'unreachable',
+    };
+  }
+
+  const scanRes = await proxy.scan(cfg.data.proxyUrl, onEach);
+  lastBestProxy = scanRes.best;
+  lastProxyScanAt = scanRes.best ? Date.now() : 0;
+  return { ...scanRes, mihomoStatus: null, lockedReason: null };
 }
 
 const APP_NAME = { en: 'Proxy Launcher', zh: '代理注入启动器' };
@@ -153,21 +199,47 @@ function createWindow() {
   });
 }
 
-ipcMain.handle('boot', () => ({
-  platform: process.platform,
-  appVersion: app.getVersion(),
-  config: cfg.data,
-  name: APP_NAME,
-  noProxy: launch.NO_PROXY_VALUE,
-  templates: appResolve.TEMPLATE_META,
-  state: win ? winState() : { maximized: false, fullscreen: false, minimized: false, visible: true },
-}));
+ipcMain.handle('boot', async () => {
+  const list = await launch.listProcesses();
+  const mihomoStatus = mihomoMgr
+    ? await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list)
+    : null;
+  if (mihomoStatus && mihomoStatus.running && mihomoStatus.pid && (!cfg.data.mihomoRuntime || cfg.data.mihomoRuntime.pid !== mihomoStatus.pid)) {
+    cfg.setMihomoRuntime({
+      pid: mihomoStatus.pid,
+      at: Date.now(),
+      bootAt: bootTime(),
+      port: mihomoStatus.port,
+      ctrlPort: mihomoStatus.ctrlPort,
+    });
+  } else if (mihomoStatus && !mihomoStatus.running && cfg.data.mihomoRuntime) {
+    cfg.setMihomoRuntime(null);
+  }
+  return {
+    platform: process.platform,
+    appVersion: app.getVersion(),
+    config: cfg.data,
+    name: APP_NAME,
+    noProxy: launch.NO_PROXY_VALUE,
+    templates: appResolve.TEMPLATE_META,
+    mihomoStatus,
+    state: win ? winState() : { maximized: false, fullscreen: false, minimized: false, visible: true },
+  };
+});
 
 ipcMain.handle('probe', async () => {
-  const out = { proxyBest: null, results: [], noProxy: launch.NO_PROXY_VALUE, byAppId: {} };
+  const out = {
+    proxyBest: null,
+    results: [],
+    noProxy: launch.NO_PROXY_VALUE,
+    byAppId: {},
+    proxyMode: cfg.data.proxyMode,
+    mihomoStatus: null,
+    lockedReason: null,
+  };
   lastPreflight = null;
 
-  const best = await proxy.scan(cfg.data.proxyUrl, r => {
+  const best = await scanActiveProxy(r => {
     emit('probe:candidate', {
       host: r.host,
       port: r.port,
@@ -183,16 +255,30 @@ ipcMain.handle('probe', async () => {
     });
   });
   out.proxyBest = best.best;
-  lastBestProxy = best.best;
-  lastProxyScanAt = best.best ? Date.now() : 0;
   out.results = best.results;
+  out.mihomoStatus = best.mihomoStatus;
+  out.lockedReason = best.lockedReason;
 
-  log(best.best ? 'ok' : 'err', best.best ? 'log.proxyOk' : 'log.proxyNone',
-    best.best && {
-      ep: launch.redact(best.best),
-      kind: best.best.kind,
-      openai: best.best.secondaryOk ? 'log.proxyOk.yes' : 'log.proxyOk.no',
-    });
+  if (cfg.data.proxyMode === 'mihomo') {
+    if (best.lockedReason === 'stopped') {
+      log('sys', 'log.mihomoWaitManual', { port: cfg.data.mihomo.port });
+    } else if (best.lockedReason === 'unreachable') {
+      log('err', 'log.mihomoStrictBlocked', { port: cfg.data.mihomo.port });
+    } else if (best.best) {
+      log('ok', 'log.proxyOk', {
+        ep: launch.redact(best.best),
+        kind: best.best.kind,
+        openai: best.best.secondaryOk ? 'log.proxyOk.yes' : 'log.proxyOk.no',
+      });
+    }
+  } else {
+    log(best.best ? 'ok' : 'err', best.best ? 'log.proxyOk' : 'log.proxyNone',
+      best.best && {
+        ep: launch.redact(best.best),
+        kind: best.best.kind,
+        openai: best.best.secondaryOk ? 'log.proxyOk.yes' : 'log.proxyOk.no',
+      });
+  }
 
   const statusRes = await processStatus();
   out.byAppId = statusRes.byAppId;
@@ -214,15 +300,17 @@ ipcMain.handle('probe', async () => {
 
 async function resolveLaunchProxy() {
   if (lastBestProxy && (Date.now() - lastProxyScanAt < PROXY_CACHE_TTL_MS)) {
-    return lastBestProxy;
+    if (cfg.data.proxyMode === 'mihomo') {
+      const ctrl = await mihomo.queryControllerVersion(cfg.data.mihomo.ctrlPort, cfg.data.mihomo.secret, 800);
+      if (ctrl.ok) return { best: lastBestProxy, lockedReason: null };
+      invalidateProxyCache();
+    } else {
+      return { best: lastBestProxy, lockedReason: null };
+    }
   }
   if (!proxyScanInFlight) {
-    proxyScanInFlight = proxy.scan(cfg.data.proxyUrl)
-      .then(r => {
-        lastBestProxy = r.best;
-        lastProxyScanAt = r.best ? Date.now() : 0;
-        return r.best;
-      })
+    proxyScanInFlight = scanActiveProxy()
+      .then(r => ({ best: r.best, lockedReason: r.lockedReason }))
       .finally(() => { proxyScanInFlight = null; });
   }
   return proxyScanInFlight;
@@ -292,8 +380,15 @@ ipcMain.handle('launch', async (e, { appId } = {}) => {
       }
     }
 
-    const best = await resolveLaunchProxy();
-    if (!best) return { ok: false, errKey: 'err.noProxy', appId: appProfile.id };
+    const { best, lockedReason } = await resolveLaunchProxy();
+    if (!best) {
+      const errKey = lockedReason === 'stopped'
+        ? 'err.mihomoStopped'
+        : lockedReason === 'unreachable'
+          ? 'err.mihomoUnreachable'
+          : 'err.noProxy';
+      return { ok: false, errKey, appId: appProfile.id };
+    }
 
     if (cfg.data.preflight) {
       if (!(await runPreflight(appProfile.id, best))) {
@@ -506,9 +601,12 @@ ipcMain.handle('choose-work-dir', async () => {
 ipcMain.handle('open-terminal', async (e, { type } = {}) => {
   let best = lastBestProxy;
   if (!best) {
-    const scanRes = await proxy.scan(cfg.data.proxyUrl);
+    const scanRes = await scanActiveProxy();
     best = scanRes.best;
-    lastBestProxy = best;
+  }
+  if (cfg.data.proxyMode === 'mihomo' && !best) {
+    log('warn', 'log.mihomoNeedForTerminal');
+    return { ok: false, errKey: 'err.mihomoStopped' };
   }
   const active = cfg.data.apps.find(a => a.id === cfg.data.activeAppId);
   const res = launch.openTerminal({
@@ -528,9 +626,15 @@ ipcMain.handle('open-terminal', async (e, { type } = {}) => {
 ipcMain.handle('diagnose-network', async () => {
   let best = lastBestProxy;
   if (!best) {
-    const scanRes = await proxy.scan(cfg.data.proxyUrl);
+    const scanRes = await scanActiveProxy();
     best = scanRes.best;
-    lastBestProxy = best;
+  }
+  if (cfg.data.proxyMode === 'mihomo' && !best) {
+    const ipInfo = await proxy.fetchIpInfo(null);
+    if (ipInfo.direct) {
+      log('ok', 'log.directIp', { ip: ipInfo.direct.ip, country: ipInfo.direct.country || '' });
+    }
+    return { pings: [], ipInfo, proxy: null };
   }
   const [pings, ipInfo] = await Promise.all([
     proxy.pingTargets(best),
@@ -557,26 +661,202 @@ ipcMain.handle('diagnose-network', async () => {
 ipcMain.handle('get-proxy-commands', async () => {
   let best = lastBestProxy;
   if (!best) {
-    const scanRes = await proxy.scan(cfg.data.proxyUrl);
+    const scanRes = await scanActiveProxy();
     best = scanRes.best;
-    lastBestProxy = best;
   }
   return launch.buildProxyCommands(best);
 });
 
 ipcMain.handle('set-proxy', (e, url) => {
   cfg.set({ proxyUrl: url || null });
-  lastBestProxy = null;
-  lastProxyScanAt = 0;
-  lastPreflight = null;
+  invalidateProxyCache();
   log('ok', url ? 'log.manualProxy' : 'log.clearedProxy', url && { url });
   return cfg.data;
+});
+
+ipcMain.handle('set-proxy-mode', (e, mode) => {
+  const nextMode = mode === 'external' ? 'external' : 'mihomo';
+  cfg.set({ proxyMode: nextMode });
+  invalidateProxyCache();
+  log('sys', nextMode === 'mihomo' ? 'log.modeMihomo' : 'log.modeExternal', { port: cfg.data.mihomo.port });
+  return { ok: true, proxyMode: cfg.data.proxyMode };
 });
 
 ipcMain.handle('set-preflight', (e, on) => {
   cfg.set({ preflight: !!on });
   log('ok', on ? 'log.preflightOn' : 'log.preflightOff');
   return cfg.data.preflight;
+});
+
+ipcMain.handle('mihomo:status', async () => {
+  const list = await launch.listProcesses();
+  return mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+});
+
+ipcMain.handle('mihomo:save-config', async (e, payload) => {
+  const candidateBin = payload && typeof payload.binPath === 'string' ? payload.binPath.trim() : '';
+  if (candidateBin && mihomo.isClashVergePath(candidateBin)) {
+    return { ok: false, errKey: 'err.mihomoRejectedClashVerge' };
+  }
+  const saved = cfg.setMihomo(payload);
+  if (!saved.secret) {
+    cfg.setMihomo({ secret: mihomo.generateSecret() });
+  }
+  invalidateProxyCache();
+  log('ok', 'log.mihomoConfigSaved', { port: cfg.data.mihomo.port, ctrlPort: cfg.data.mihomo.ctrlPort });
+  const list = await launch.listProcesses();
+  const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+  return { ok: true, mihomo: cfg.data.mihomo, status };
+});
+
+ipcMain.handle('mihomo:start', async () => {
+  log('sys', 'log.mihomoStarting', { port: cfg.data.mihomo.port, ctrlPort: cfg.data.mihomo.ctrlPort });
+  const res = await mihomoMgr.start(cfg.data.mihomo);
+  if (!res.ok) {
+    log('err', 'log.mihomoStartFail', { reason: res.reason || res.errKey });
+    return res;
+  }
+  if (!res.alreadyRunning && res.pid) {
+    cfg.setMihomoRuntime({
+      pid: res.pid,
+      at: res.at,
+      bootAt: res.bootAt,
+      port: res.port,
+      ctrlPort: res.ctrlPort,
+    });
+  }
+  invalidateProxyCache();
+  const list = await launch.listProcesses();
+  const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+  log('ok', 'log.mihomoStarted', {
+    pid: status.pid || res.pid || '—',
+    port: status.port,
+    ctrlPort: status.ctrlPort,
+  });
+  return { ok: true, status };
+});
+
+ipcMain.handle('mihomo:stop', async () => {
+  const oldPid = cfg.data.mihomoRuntime?.pid;
+  await mihomoMgr.stop(cfg.data.mihomo, cfg.data.mihomoRuntime);
+  cfg.setMihomoRuntime(null);
+  invalidateProxyCache();
+  const list = await launch.listProcesses();
+  const status = await mihomoMgr.getStatus(cfg.data.mihomo, null, list);
+  log('warn', 'log.mihomoStopped', { pid: oldPid || '—' });
+  return { ok: true, status };
+});
+
+ipcMain.handle('mihomo:restart', async () => {
+  log('sys', 'log.mihomoRestarting', { port: cfg.data.mihomo.port });
+  const res = await mihomoMgr.reloadOrRestart(cfg.data.mihomo, cfg.data.mihomoRuntime);
+  if (!res.ok) {
+    log('err', 'log.mihomoStartFail', { reason: res.reason || res.errKey });
+    return res;
+  }
+  if (res.pid) {
+    cfg.setMihomoRuntime({
+      pid: res.pid,
+      at: res.at || Date.now(),
+      bootAt: res.bootAt || bootTime(),
+      port: cfg.data.mihomo.port,
+      ctrlPort: cfg.data.mihomo.ctrlPort,
+    });
+  }
+  invalidateProxyCache();
+  const list = await launch.listProcesses();
+  const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+  log('ok', res.reloaded ? 'log.mihomoReloaded' : 'log.mihomoStarted', {
+    pid: status.pid || res.pid || '—',
+    port: status.port,
+    ctrlPort: status.ctrlPort,
+  });
+  return { ok: true, reloaded: Boolean(res.reloaded), status };
+});
+
+ipcMain.handle('mihomo:update-sub', async () => {
+  log('sys', 'log.mihomoSubUpdating');
+  try {
+    const res = await mihomoMgr.updateSubscription(cfg.data.mihomo);
+    cfg.setMihomo({ lastSubUpdatedAt: res.updatedAt });
+    const list = await launch.listProcesses();
+    let status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+    let reloaded = false;
+    if (status.running && cfg.data.mihomo.sourceType === 'url') {
+      const reloadRes = await mihomoMgr.reloadOrRestart(cfg.data.mihomo, cfg.data.mihomoRuntime);
+      if (reloadRes.ok) {
+        reloaded = true;
+        if (reloadRes.pid) {
+          cfg.setMihomoRuntime({
+            pid: reloadRes.pid,
+            at: reloadRes.at || Date.now(),
+            bootAt: reloadRes.bootAt || bootTime(),
+            port: cfg.data.mihomo.port,
+            ctrlPort: cfg.data.mihomo.ctrlPort,
+          });
+        }
+        invalidateProxyCache();
+        status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, await launch.listProcesses());
+      }
+    }
+    log('ok', 'log.mihomoSubUpdated', { kb: Math.max(1, Math.round(res.bytes / 1024)) });
+    return { ok: true, reloaded, mihomo: cfg.data.mihomo, status };
+  } catch (err) {
+    log('err', 'log.mihomoSubFail', { reason: err.message });
+    return { ok: false, reason: err.message };
+  }
+});
+
+ipcMain.handle('mihomo:open-web-ui', async () => {
+  const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime);
+  if (!status.running) {
+    return { ok: false, errKey: 'err.mihomoStopped' };
+  }
+  const uiRes = await mihomo.ensureLocalUi(mihomoMgr.dataDir);
+  const url = mihomo.buildWebUiUrl({
+    ctrlPort: cfg.data.mihomo.ctrlPort,
+    secret: cfg.data.mihomo.secret,
+    local: uiRes.ok,
+  });
+  await shell.openExternal(url);
+  if (uiRes.ok) {
+    log('ok', uiRes.downloaded ? 'log.mihomoWebUiDownloaded' : 'log.mihomoWebUiLocal', {
+      url: `http://127.0.0.1:${cfg.data.mihomo.ctrlPort}/ui`,
+    });
+  } else {
+    log('warn', 'log.mihomoWebUiFallback', { reason: uiRes.reason || 'download failed' });
+  }
+  return { ok: true, local: uiRes.ok, url };
+});
+
+ipcMain.handle('mihomo:pick-binary', async () => {
+  const isWin = process.platform === 'win32';
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Select standalone mihomo binary',
+    properties: ['openFile'],
+    filters: isWin
+      ? [{ name: 'Mihomo executable', extensions: ['exe'] }, { name: 'All files', extensions: ['*'] }]
+      : [{ name: 'All files', extensions: ['*'] }],
+  });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  const picked = r.filePaths[0];
+  if (mihomo.isClashVergePath(picked)) {
+    return { canceled: false, rejectedClashVerge: true, path: picked };
+  }
+  return { canceled: false, rejectedClashVerge: false, path: picked };
+});
+
+ipcMain.handle('mihomo:pick-yaml', async () => {
+  const r = await dialog.showOpenDialog(win, {
+    title: 'Select Clash / Mihomo YAML profile',
+    properties: ['openFile'],
+    filters: [
+      { name: 'YAML', extensions: ['yaml', 'yml'] },
+      { name: 'All files', extensions: ['*'] },
+    ],
+  });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  return { canceled: false, path: r.filePaths[0] };
 });
 
 ipcMain.handle('open-external', (e, url) => {
@@ -603,6 +883,10 @@ if (!app.requestSingleInstanceLock()) {
 
 app.whenReady().then(() => {
   cfg = new Config(app.getPath('userData'));
+  mihomoMgr = mihomo.createManager(path.join(app.getPath('userData'), 'mihomo'));
+  if (!cfg.data.mihomo.secret) {
+    cfg.setMihomo({ secret: mihomo.generateSecret() });
+  }
   const savedMap = cfg.data.launchedDesktops || {};
   for (const [appId, rec] of Object.entries(savedMap)) {
     if (rec && Number.isInteger(rec.pid)) {
@@ -614,6 +898,13 @@ app.whenReady().then(() => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
     else bringToForeground();
   });
+});
+
+app.on('before-quit', () => {
+  if (cfg && cfg.data.mihomo && cfg.data.mihomo.stopOnQuit && cfg.data.mihomoRuntime && mihomoMgr) {
+    mihomoMgr.stop(cfg.data.mihomo, cfg.data.mihomoRuntime, { sync: true });
+    cfg.setMihomoRuntime(null);
+  }
 });
 
 app.on('window-all-closed', () => {

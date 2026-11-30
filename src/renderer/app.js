@@ -11,7 +11,14 @@ const els = {
   laneGoogle: $('laneGoogle'), laneGithub: $('laneGithub'), laneCloudflare: $('laneCloudflare'), laneOpenai: $('laneOpenai'),
   rttGoogle: $('rttGoogle'), rttGithub: $('rttGithub'), rttCloudflare: $('rttCloudflare'), rttOpenai: $('rttOpenai'),
   btnToggleIp: $('btnToggleIp'), btnDiagnose: $('btnDiagnose'),
+  proxyModeSeg: $('proxyModeSeg'),
   ch01: $('ch01'), ch01Value: $('ch01Value'), ch01Meta: $('ch01Meta'),
+  mihomoRow: $('mihomoRow'), extProxyRow: $('extProxyRow'),
+  mihomoStatusVal: $('mihomoStatusVal'), mihomoLockBadge: $('mihomoLockBadge'),
+  btnMihomoToggle: $('btnMihomoToggle'), btnMihomoRestart: $('btnMihomoRestart'),
+  btnMihomoWebUI: $('btnMihomoWebUI'), btnMihomoUpdateSub: $('btnMihomoUpdateSub'),
+  btnMihomoConfig: $('btnMihomoConfig'), preflightToggleMihomo: $('preflightToggleMihomo'),
+  mihomoMetaBin: $('mihomoMetaBin'), mihomoMetaSource: $('mihomoMetaSource'), mihomoMetaStrict: $('mihomoMetaStrict'),
   btnRetarget: $('btnRetarget'), btnProxyManual: $('btnProxyManual'), preflightToggle: $('preflightToggle'),
   proxyForm: $('proxyForm'), proxyInput: $('proxyInput'), proxyApply: $('proxyApply'), proxyClear: $('proxyClear'),
   deckGrid: $('deckGrid'), btnAddApp: $('btnAddApp'), btnImportApps: $('btnImportApps'), btnExportApps: $('btnExportApps'),
@@ -25,6 +32,14 @@ const els = {
   fArgs: $('fArgs'), fEnv: $('fEnv'), modalErr: $('modalErr'),
   btnModalClose: $('btnModalClose'), btnModalDelete: $('btnModalDelete'),
   btnModalCancel: $('btnModalCancel'), btnModalSave: $('btnModalSave'),
+
+  mihomoModal: $('mihomoModal'), btnMihomoModalClose: $('btnMihomoModalClose'),
+  mBinPath: $('mBinPath'), btnPickMihomoBin: $('btnPickMihomoBin'), mBinHint: $('mBinHint'),
+  mSourceSeg: $('mSourceSeg'), mUrlGroup: $('mUrlGroup'), mFileGroup: $('mFileGroup'),
+  mSubUrl: $('mSubUrl'), mLocalYaml: $('mLocalYaml'), btnPickMihomoYaml: $('btnPickMihomoYaml'),
+  mPort: $('mPort'), mCtrlPort: $('mCtrlPort'), mSecret: $('mSecret'),
+  mOverridePreview: $('mOverridePreview'), mStopOnQuit: $('mStopOnQuit'),
+  mModalErr: $('mModalErr'), btnMihomoModalCancel: $('btnMihomoModalCancel'), btnMihomoModalSave: $('btnMihomoModalSave'),
 };
 
 let appName = { en: 'Proxy Launcher', zh: '代理注入启动器' };
@@ -111,6 +126,21 @@ function formatEnvText(envObj) {
 
 const state = {
   platform: 'win32',
+  proxyMode: 'mihomo',
+  mihomoConfig: {
+    binPath: '',
+    sourceType: 'url',
+    subscriptionUrl: '',
+    localConfigPath: '',
+    port: 7890,
+    ctrlPort: 19090,
+    secret: '',
+    stopOnQuit: false,
+    lastSubUpdatedAt: null,
+  },
+  mihomoStatus: null,
+  mihomoBusy: null, // 'starting' | 'stopping' | 'restarting' | 'updating' | null
+  lockedReason: 'stopped', // 'stopped' | 'unreachable' | null
   best: null,
   noProxy: 'localhost,127.0.0.1,::1',
   templates: [],
@@ -126,6 +156,7 @@ const state = {
   probing: false,
   logs: [],
   modal: { open: false, editId: null, kind: 'desktop', bundlePath: null, templateId: null },
+  mihomoModal: { open: false, sourceType: 'url' },
 };
 
 let statusBusy = false;
@@ -257,6 +288,20 @@ function setState(el, s) { if (el) el.dataset.state = s; }
 
 function applyStatus(res, render = true) {
   state.statusByAppId = (res && res.byAppId) || {};
+  if (res && res.mihomoStatus) {
+    const wasRunning = state.mihomoStatus && state.mihomoStatus.running;
+    state.mihomoStatus = res.mihomoStatus;
+    if (state.proxyMode === 'mihomo' && wasRunning && !res.mihomoStatus.running && !state.mihomoBusy) {
+      state.best = null;
+      state.lockedReason = 'stopped';
+      state.pings = [];
+      state.ipInfo = { direct: state.ipInfo.direct, proxy: null };
+      if (render) {
+        renderTunnel();
+        renderEnv();
+      }
+    }
+  }
   for (const app of state.apps) {
     if (app.kind === 'cli') {
       const sessions = appStatus(app.id).sessions || [];
@@ -265,11 +310,102 @@ function applyStatus(res, render = true) {
     }
   }
   if (render) {
+    renderProxy();
     renderDeck();
   }
 }
 
+function renderProxyMode() {
+  const isMihomo = state.proxyMode === 'mihomo';
+  if (els.proxyModeSeg) {
+    els.proxyModeSeg.querySelectorAll('button[data-mode]').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.mode === state.proxyMode)));
+  }
+  if (els.mihomoRow) els.mihomoRow.hidden = !isMihomo;
+  if (els.extProxyRow) els.extProxyRow.hidden = isMihomo;
+}
+
+function renderMihomoBar() {
+  const mc = state.mihomoConfig || {};
+  const ms = state.mihomoStatus || {};
+  const port = ms.port || mc.port || 7890;
+  const ctrlPort = ms.ctrlPort || mc.ctrlPort || 19090;
+  const running = Boolean(ms.running);
+  const busy = state.mihomoBusy;
+  const broken = running && !state.probing && !state.best && state.lockedReason === 'unreachable';
+
+  if (busy === 'starting' || busy === 'restarting' || state.probing) {
+    setState(els.ch01, 'scan');
+  } else if (broken) {
+    setState(els.ch01, 'fail');
+  } else if (running && state.best) {
+    setState(els.ch01, 'ok');
+  } else {
+    setState(els.ch01, 'idle');
+  }
+
+  if (busy === 'starting' || busy === 'restarting') {
+    els.mihomoStatusVal.textContent = t('mihomo.statusStarting', { port, ctrlPort });
+  } else if (broken) {
+    els.mihomoStatusVal.textContent = t('mihomo.statusBroken', { pid: ms.pid || '—', port });
+  } else if (running) {
+    els.mihomoStatusVal.textContent = t('mihomo.statusRunning', { pid: ms.pid || '—', port, ctrlPort });
+  } else {
+    els.mihomoStatusVal.textContent = t('mihomo.statusIdle', { port, ctrlPort });
+  }
+
+  els.mihomoLockBadge.classList.toggle('warn', broken);
+  els.btnMihomoToggle.disabled = Boolean(busy);
+  if (busy === 'starting' || busy === 'restarting') {
+    els.btnMihomoToggle.textContent = t('mihomo.starting');
+    els.btnMihomoToggle.className = 'btn-copy';
+  } else if (busy === 'stopping') {
+    els.btnMihomoToggle.textContent = t('mihomo.stopping');
+    els.btnMihomoToggle.className = 'btn-copy';
+  } else if (running) {
+    els.btnMihomoToggle.textContent = t('mihomo.stop');
+    els.btnMihomoToggle.className = 'btn-copy btn-danger';
+  } else {
+    els.btnMihomoToggle.textContent = t('mihomo.start');
+    els.btnMihomoToggle.className = 'btn-copy btn-primary';
+  }
+
+  els.btnMihomoRestart.hidden = !running;
+  els.btnMihomoRestart.disabled = Boolean(busy);
+  els.btnMihomoWebUI.disabled = !running || Boolean(busy);
+  els.btnMihomoUpdateSub.disabled = busy === 'updating' || busy === 'starting' || busy === 'restarting' || (mc.sourceType === 'file') || !mc.subscriptionUrl;
+  els.btnMihomoConfig.disabled = Boolean(busy);
+
+  const detectedPath = ms.binPath || mc.binPath;
+  els.mihomoMetaBin.textContent = ms.binDetected || detectedPath
+    ? t('mihomo.metaBinFound', { path: detectedPath })
+    : t('mihomo.metaBinMissing');
+
+  if (mc.sourceType === 'file') {
+    if (mc.localConfigPath) {
+      const base = mc.localConfigPath.split(/[/\\]/).pop();
+      els.mihomoMetaSource.textContent = t('mihomo.metaSrcFile', { file: base });
+    } else {
+      els.mihomoMetaSource.textContent = t('mihomo.metaSrcUnset');
+    }
+  } else if (mc.subscriptionUrl) {
+    els.mihomoMetaSource.textContent = t(ms.hasCachedSub ? 'mihomo.metaSrcUrlCached' : 'mihomo.metaSrcUrl');
+  } else {
+    els.mihomoMetaSource.textContent = t('mihomo.metaSrcUnset');
+  }
+
+  els.mihomoMetaStrict.textContent = broken
+    ? t('mihomo.metaBlocked', { port })
+    : t('mihomo.metaStrict', { port });
+  els.mihomoMetaStrict.className = broken ? 'strict-err' : 'strict-ok';
+}
+
 function renderProxy() {
+  renderProxyMode();
+  if (state.proxyMode === 'mihomo') {
+    renderMihomoBar();
+    return;
+  }
   const b = state.best;
   if (state.probing) {
     setState(els.ch01, 'scan');
@@ -290,7 +426,11 @@ function renderProxy() {
 
 function renderTunnel() {
   const b = state.best;
-  tunnel.classList.toggle('scanning', state.probing || state.diagnosing);
+  const isMihomo = state.proxyMode === 'mihomo';
+  const mPort = (state.mihomoStatus && state.mihomoStatus.port) || (state.mihomoConfig && state.mihomoConfig.port) || 7890;
+  const mRunning = Boolean(state.mihomoStatus && state.mihomoStatus.running);
+
+  tunnel.classList.toggle('scanning', state.probing || state.diagnosing || state.mihomoBusy === 'starting' || state.mihomoBusy === 'restarting');
   tunnel.classList.toggle('live', Boolean(b) && !state.probing);
   setState(els.nodeLocal, state.probing ? 'scan' : 'live');
 
@@ -308,13 +448,26 @@ function renderTunnel() {
   }
 
   if (!b) {
-    setState(els.nodeProxy, state.probing ? 'scan' : 'dead');
-    els.proxyKindReadout.textContent = state.probing ? t('node.proxyIdle') : '—';
-    if (!state.probing) els.proxyReadout.textContent = ':—';
+    if (isMihomo) {
+      const broken = mRunning && !state.probing && state.lockedReason === 'unreachable';
+      setState(els.nodeProxy, (state.probing || state.mihomoBusy === 'starting') ? 'scan' : (broken ? 'dead' : 'idle'));
+      els.proxyReadout.textContent = `:${mPort}`;
+      els.proxyKindReadout.textContent = (state.probing || state.mihomoBusy === 'starting')
+        ? t('node.proxyIdle')
+        : (broken ? t('mihomo.nodeBlocked') : t('mihomo.nodeWaiting'));
+    } else {
+      setState(els.nodeProxy, state.probing ? 'scan' : 'dead');
+      els.proxyKindReadout.textContent = state.probing ? t('node.proxyIdle') : '—';
+      if (!state.probing) els.proxyReadout.textContent = ':—';
+    }
     setState(els.laneGoogle, 'idle');
     setState(els.laneGithub, 'idle');
     setState(els.laneCloudflare, 'idle');
     setState(els.laneOpenai, 'idle');
+    if (els.rttGoogle) els.rttGoogle.textContent = '—';
+    if (els.rttGithub) els.rttGithub.textContent = '—';
+    if (els.rttCloudflare) els.rttCloudflare.textContent = '—';
+    if (els.rttOpenai) els.rttOpenai.textContent = '—';
     return;
   }
 
@@ -558,7 +711,17 @@ function renderDeck() {
       launchBtn.className = 'card-btn armed';
       if (!state.best || state.probing) {
         launchBtn.disabled = true;
-        launchBtn.textContent = state.probing ? t('ch01.probing') : t('card.noProxyBtn');
+        if (state.probing) {
+          launchBtn.textContent = t('ch01.probing');
+        } else if (state.proxyMode === 'mihomo') {
+          const mPort = (state.mihomoStatus && state.mihomoStatus.port) || (state.mihomoConfig && state.mihomoConfig.port) || 7890;
+          const mRunning = Boolean(state.mihomoStatus && state.mihomoStatus.running);
+          launchBtn.textContent = mRunning && state.lockedReason === 'unreachable'
+            ? t('card.mihomoBlocked', { port: mPort })
+            : t('card.needMihomo');
+        } else {
+          launchBtn.textContent = t('card.noProxyBtn');
+        }
       } else {
         launchBtn.textContent = isCli ? t('card.launchCli') : t('card.launchDesktop');
       }
@@ -744,17 +907,23 @@ async function doDiagnose() {
 async function doProbe() {
   state.best = null;
   state.probing = true;
-  els.proxyForm.hidden = true;
+  if (els.proxyForm) els.proxyForm.hidden = true;
   repaint();
-  pushLog('sys', 'log.startProbe');
+  if (state.proxyMode === 'external') {
+    pushLog('sys', 'log.startProbe');
+  }
 
   const res = await window.launcher.probe();
   state.probing = false;
   state.best = res.proxyBest;
   state.noProxy = res.noProxy || state.noProxy;
+  if (res.mihomoStatus) state.mihomoStatus = res.mihomoStatus;
+  state.lockedReason = res.lockedReason || null;
   applyStatus(res, false);
   repaint();
-  doDiagnose();
+  if (state.best || state.proxyMode === 'external') {
+    doDiagnose();
+  }
 }
 
 window.launcher.onCandidate(c => {
@@ -1046,6 +1215,246 @@ els.appModal.addEventListener('click', e => {
   if (e.target === els.appModal) closeAppModal();
 });
 
+/* --- mihomo engine & modal ------------------------------------------------ */
+
+function syncMihomoSourceSeg(sourceType) {
+  state.mihomoModal.sourceType = sourceType === 'file' ? 'file' : 'url';
+  els.mSourceSeg.querySelectorAll('button[data-source]').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset.source === state.mihomoModal.sourceType)));
+  els.mUrlGroup.hidden = state.mihomoModal.sourceType === 'file';
+  els.mFileGroup.hidden = state.mihomoModal.sourceType !== 'file';
+}
+
+function updateOverridePreview() {
+  const port = Number(els.mPort.value) || 7890;
+  const ctrlPort = Number(els.mCtrlPort.value) || 19090;
+  els.mOverridePreview.textContent = `mixed-port: ${port} · external-controller: 127.0.0.1:${ctrlPort} · tun.enable: false · external-ui: ui`;
+}
+
+function openMihomoModal(initialErr = '') {
+  const mc = state.mihomoConfig || {};
+  const ms = state.mihomoStatus || {};
+  state.mihomoModal.open = true;
+  els.mModalErr.hidden = !initialErr;
+  els.mModalErr.textContent = initialErr || '';
+
+  els.mBinPath.value = mc.binPath || '';
+  if (ms.binDetected && ms.binPath && !mc.binPath) {
+    els.mBinHint.textContent = t('mModal.binAutoFound', { path: ms.binPath });
+  } else if (!ms.binDetected && !mc.binPath) {
+    els.mBinHint.textContent = t('mModal.binNotFound');
+  } else {
+    els.mBinHint.textContent = '';
+  }
+
+  syncMihomoSourceSeg(mc.sourceType || 'url');
+  els.mSubUrl.value = mc.subscriptionUrl || '';
+  els.mLocalYaml.value = mc.localConfigPath || '';
+  els.mPort.value = mc.port || 7890;
+  els.mCtrlPort.value = mc.ctrlPort || 19090;
+  els.mSecret.value = mc.secret || '';
+  els.mStopOnQuit.checked = Boolean(mc.stopOnQuit);
+  updateOverridePreview();
+
+  els.mihomoModal.hidden = false;
+  els.mSubUrl.focus();
+}
+
+function closeMihomoModal() {
+  state.mihomoModal.open = false;
+  els.mihomoModal.hidden = true;
+}
+
+function isMihomoSourceConfigured() {
+  const mc = state.mihomoConfig || {};
+  if (mc.sourceType === 'file') return Boolean(mc.localConfigPath && mc.localConfigPath.trim());
+  return Boolean((mc.subscriptionUrl && mc.subscriptionUrl.trim()) || (state.mihomoStatus && state.mihomoStatus.hasCachedSub));
+}
+
+async function handleMihomoStart() {
+  if (state.mihomoBusy) return;
+  if (!isMihomoSourceConfigured()) {
+    openMihomoModal(t(state.mihomoConfig.sourceType === 'file' ? 'mModal.errNeedFile' : 'mModal.errNeedUrl'));
+    return;
+  }
+  state.mihomoBusy = 'starting';
+  state.best = null;
+  state.lockedReason = null;
+  repaint();
+  try {
+    const res = await window.launcher.mihomoStart();
+    if (res && res.status) state.mihomoStatus = res.status;
+    state.mihomoBusy = null;
+    if (res && res.ok) {
+      await doProbe();
+      return;
+    }
+    if (res && res.errKey) {
+      pushLog('err', res.errKey);
+    }
+  } catch (err) {
+    state.mihomoBusy = null;
+    pushLog('err', 'log.mihomoStartFail', { reason: err.message });
+  }
+  repaint();
+}
+
+async function handleMihomoStop() {
+  if (state.mihomoBusy) return;
+  state.mihomoBusy = 'stopping';
+  repaint();
+  try {
+    const res = await window.launcher.mihomoStop();
+    if (res && res.status) state.mihomoStatus = res.status;
+    state.best = null;
+    state.lockedReason = 'stopped';
+    state.pings = [];
+    state.ipInfo = { direct: state.ipInfo.direct, proxy: null };
+  } finally {
+    state.mihomoBusy = null;
+    repaint();
+  }
+}
+
+async function handleMihomoRestart() {
+  if (state.mihomoBusy) return;
+  state.mihomoBusy = 'restarting';
+  state.best = null;
+  repaint();
+  try {
+    const res = await window.launcher.mihomoRestart();
+    if (res && res.status) state.mihomoStatus = res.status;
+    state.mihomoBusy = null;
+    if (res && res.ok) {
+      await doProbe();
+      return;
+    }
+    if (res && res.errKey) pushLog('err', res.errKey);
+  } finally {
+    state.mihomoBusy = null;
+    repaint();
+  }
+}
+
+async function handleMihomoUpdateSub() {
+  if (state.mihomoBusy) return;
+  state.mihomoBusy = 'updating';
+  renderProxy();
+  try {
+    const res = await window.launcher.mihomoUpdateSub();
+    if (res && res.mihomo) state.mihomoConfig = res.mihomo;
+    if (res && res.status) state.mihomoStatus = res.status;
+    state.mihomoBusy = null;
+    if (res && res.ok && state.mihomoStatus && state.mihomoStatus.running) {
+      await doProbe();
+      return;
+    }
+  } finally {
+    state.mihomoBusy = null;
+    repaint();
+  }
+}
+
+els.mSourceSeg.addEventListener('click', e => {
+  const b = e.target.closest('button[data-source]');
+  if (b) syncMihomoSourceSeg(b.dataset.source);
+});
+els.mPort.addEventListener('input', updateOverridePreview);
+els.mCtrlPort.addEventListener('input', updateOverridePreview);
+
+els.btnPickMihomoBin.addEventListener('click', async () => {
+  const res = await window.launcher.mihomoPickBinary();
+  if (!res || res.canceled) return;
+  if (res.rejectedClashVerge) {
+    els.mModalErr.textContent = t('mModal.binRejected');
+    els.mModalErr.hidden = false;
+    return;
+  }
+  els.mModalErr.hidden = true;
+  els.mBinPath.value = res.path || '';
+});
+
+els.btnPickMihomoYaml.addEventListener('click', async () => {
+  const res = await window.launcher.mihomoPickYaml();
+  if (!res || res.canceled) return;
+  els.mModalErr.hidden = true;
+  els.mLocalYaml.value = res.path || '';
+});
+
+els.btnMihomoModalSave.addEventListener('click', async () => {
+  const port = Number(els.mPort.value) || 7890;
+  const ctrlPort = Number(els.mCtrlPort.value) || 19090;
+  if (port === ctrlPort) {
+    els.mModalErr.textContent = t('mModal.errPortConflict');
+    els.mModalErr.hidden = false;
+    return;
+  }
+  const sourceType = state.mihomoModal.sourceType;
+  const subscriptionUrl = els.mSubUrl.value.trim();
+  const localConfigPath = els.mLocalYaml.value.trim();
+  if (sourceType === 'url' && !subscriptionUrl) {
+    els.mModalErr.textContent = t('mModal.errNeedUrl');
+    els.mModalErr.hidden = false;
+    return;
+  }
+  if (sourceType === 'file' && !localConfigPath) {
+    els.mModalErr.textContent = t('mModal.errNeedFile');
+    els.mModalErr.hidden = false;
+    return;
+  }
+
+  const res = await window.launcher.mihomoSaveConfig({
+    binPath: els.mBinPath.value.trim(),
+    sourceType,
+    subscriptionUrl,
+    localConfigPath,
+    port,
+    ctrlPort,
+    secret: els.mSecret.value.trim(),
+    stopOnQuit: els.mStopOnQuit.checked,
+  });
+  if (!res || !res.ok) {
+    els.mModalErr.textContent = t((res && res.errKey) || 'mModal.binRejected');
+    els.mModalErr.hidden = false;
+    return;
+  }
+  state.mihomoConfig = res.mihomo || state.mihomoConfig;
+  if (res.status) state.mihomoStatus = res.status;
+  closeMihomoModal();
+  repaint();
+});
+
+els.btnMihomoModalCancel.addEventListener('click', closeMihomoModal);
+els.btnMihomoModalClose.addEventListener('click', closeMihomoModal);
+els.mihomoModal.addEventListener('click', e => {
+  if (e.target === els.mihomoModal) closeMihomoModal();
+});
+
+els.btnMihomoToggle.addEventListener('click', () => {
+  if (state.mihomoStatus && state.mihomoStatus.running) handleMihomoStop();
+  else handleMihomoStart();
+});
+els.btnMihomoRestart.addEventListener('click', handleMihomoRestart);
+els.btnMihomoUpdateSub.addEventListener('click', handleMihomoUpdateSub);
+els.btnMihomoConfig.addEventListener('click', () => openMihomoModal());
+els.btnMihomoWebUI.addEventListener('click', () => window.launcher.mihomoOpenWebUi());
+
+els.proxyModeSeg.addEventListener('click', async e => {
+  const b = e.target.closest('button[data-mode]');
+  if (!b || b.dataset.mode === state.proxyMode) return;
+  const nextMode = b.dataset.mode;
+  await window.launcher.setProxyMode(nextMode);
+  state.proxyMode = nextMode;
+  state.best = null;
+  state.pings = [];
+  state.ipInfo = { direct: state.ipInfo.direct, proxy: null };
+  state.lockedReason = nextMode === 'mihomo' && !(state.mihomoStatus && state.mihomoStatus.running) ? 'stopped' : null;
+  repaint();
+  if (nextMode === 'external' || (state.mihomoStatus && state.mihomoStatus.running)) {
+    doProbe();
+  }
+});
+
 /* --- event listeners ------------------------------------------------------ */
 
 els.btnAddApp.addEventListener('click', () => openAppModal(null));
@@ -1061,16 +1470,25 @@ els.btnImportApps.addEventListener('click', async () => {
   }
 });
 
-els.preflightToggle.addEventListener('click', async e => {
+async function togglePreflight(e) {
   e.stopPropagation();
   const next = els.preflightToggle.getAttribute('aria-checked') !== 'true';
   els.preflightToggle.setAttribute('aria-checked', String(next));
+  if (els.preflightToggleMihomo) {
+    els.preflightToggleMihomo.setAttribute('aria-checked', String(next));
+  }
   await window.launcher.setPreflight(next);
-});
+}
+
+els.preflightToggle.addEventListener('click', togglePreflight);
+if (els.preflightToggleMihomo) {
+  els.preflightToggleMihomo.addEventListener('click', togglePreflight);
+}
 
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && state.modal.open) {
-    closeAppModal();
+  if (e.key === 'Escape') {
+    if (state.modal.open) closeAppModal();
+    if (state.mihomoModal.open) closeMihomoModal();
   }
 });
 
@@ -1115,6 +1533,11 @@ document.querySelectorAll('.winctl button').forEach(b =>
   state.templates = info.templates || [];
   state.apps = (info.config && info.config.apps) || [];
   state.activeAppId = (info.config && info.config.activeAppId) || (state.apps[0] && state.apps[0].id) || null;
+  state.proxyMode = (info.config && info.config.proxyMode) || 'mihomo';
+  if (info.config && info.config.mihomo) {
+    state.mihomoConfig = { ...state.mihomoConfig, ...info.config.mihomo };
+  }
+  state.mihomoStatus = info.mihomoStatus || null;
   appName = info.name || appName;
 
   document.body.className = `platform-${info.platform} lang-${window.I18N.lang}`;
@@ -1124,11 +1547,29 @@ document.querySelectorAll('.winctl button').forEach(b =>
   els.osChip.textContent = OS_LABEL[info.platform] || info.platform.toUpperCase();
   els.revChip.textContent = `REV ${info.appVersion}`;
   if (info.config && info.config.proxyUrl) els.proxyInput.value = info.config.proxyUrl;
-  els.preflightToggle.setAttribute('aria-checked', String(!info.config || info.config.preflight !== false));
+  const pfOn = !info.config || info.config.preflight !== false;
+  els.preflightToggle.setAttribute('aria-checked', String(pfOn));
+  if (els.preflightToggleMihomo) els.preflightToggleMihomo.setAttribute('aria-checked', String(pfOn));
 
   repaint();
   pushLog('sys', 'log.ready');
   pushLog('sys', 'log.viewport', { w: innerWidth, h: innerHeight, dpr: devicePixelRatio, scrollW: document.documentElement.scrollWidth });
   setInterval(() => { if (!paused) refreshStatus(); }, 4000);
-  doProbe();
+
+  if (state.proxyMode === 'mihomo') {
+    if (state.mihomoStatus && state.mihomoStatus.running) {
+      pushLog('ok', 'log.mihomoReattached', {
+        pid: state.mihomoStatus.pid || '—',
+        port: state.mihomoStatus.port || state.mihomoConfig.port,
+      });
+      doProbe();
+    } else {
+      state.lockedReason = 'stopped';
+      pushLog('sys', 'log.mihomoWaitManual', { port: state.mihomoConfig.port || 7890 });
+      await refreshStatus();
+      repaint();
+    }
+  } else {
+    doProbe();
+  }
 })();

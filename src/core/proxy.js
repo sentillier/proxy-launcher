@@ -280,8 +280,11 @@ function dedupe(list) {
   });
 }
 
-function buildCandidates(manual, sysOverride) {
+function buildCandidates(manual, sysOverride, opts = {}) {
   const manualEp = parseProxyUrl(manual, 'http');
+  if (opts && opts.strict) {
+    return manualEp ? [{ ...manualEp, origin: opts.origin || 'mihomo' }] : [];
+  }
   const head = [];
   if (manualEp) head.push({ ...manualEp, origin: 'manual' });
   head.push(...(Array.isArray(sysOverride) ? sysOverride : systemProxies()));
@@ -295,8 +298,8 @@ function buildCandidates(manual, sysOverride) {
   return dedupe([...head, ...tail]);
 }
 
-async function scan(manual, onEach) {
-  const candidates = buildCandidates(manual);
+async function scan(manual, onEach, opts = {}) {
+  const candidates = buildCandidates(manual, undefined, opts);
   const results = await Promise.all(candidates.map(async ep => {
     const r = await classify(ep);
     if (onEach) onEach(r);

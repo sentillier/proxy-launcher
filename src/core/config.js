@@ -1,6 +1,18 @@
 const fs = require('fs');
 const path = require('path');
 
+const DEFAULT_MIHOMO_CONFIG = {
+  binPath: '',
+  sourceType: 'url',
+  subscriptionUrl: '',
+  localConfigPath: '',
+  port: 7890,
+  ctrlPort: 19090,
+  secret: '',
+  stopOnQuit: false,
+  lastSubUpdatedAt: null,
+};
+
 function generateAppId() {
   return `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -9,19 +21,49 @@ function isPlainObject(val) {
   return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
 }
 
+function sanitizePort(val, fallback) {
+  const n = Number(val);
+  return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : fallback;
+}
+
 class Config {
   constructor(dir) {
     this.file = path.join(dir, 'config.json');
     this.data = {
       version: 2,
+      proxyMode: 'mihomo',
       proxyUrl: null,
       preflight: true,
       workDir: null,
       activeAppId: null,
       apps: [],
       launchedDesktops: {},
+      mihomo: { ...DEFAULT_MIHOMO_CONFIG },
+      mihomoRuntime: null,
     };
     this.load();
+  }
+
+  sanitizeMihomo(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+    const port = sanitizePort(src.port, DEFAULT_MIHOMO_CONFIG.port);
+    let ctrlPort = sanitizePort(src.ctrlPort, DEFAULT_MIHOMO_CONFIG.ctrlPort);
+    if (ctrlPort === port) {
+      ctrlPort = port === 19090 ? 19091 : 19090;
+    }
+    return {
+      binPath: typeof src.binPath === 'string' ? src.binPath.trim() : '',
+      sourceType: src.sourceType === 'file' ? 'file' : 'url',
+      subscriptionUrl: typeof src.subscriptionUrl === 'string' ? src.subscriptionUrl.trim() : '',
+      localConfigPath: typeof src.localConfigPath === 'string' ? src.localConfigPath.trim() : '',
+      port,
+      ctrlPort,
+      secret: typeof src.secret === 'string' ? src.secret.trim() : '',
+      stopOnQuit: Boolean(src.stopOnQuit),
+      lastSubUpdatedAt: Number.isFinite(Number(src.lastSubUpdatedAt)) && Number(src.lastSubUpdatedAt) > 0
+        ? Number(src.lastSubUpdatedAt)
+        : null,
+    };
   }
 
   load() {
@@ -32,8 +74,11 @@ class Config {
           ...this.data,
           ...raw,
           version: 2,
+          proxyMode: raw.proxyMode === 'external' ? 'external' : 'mihomo',
           apps: Array.isArray(raw.apps) ? raw.apps.map(a => this.sanitizeApp(a)).filter(Boolean) : [],
           launchedDesktops: isPlainObject(raw.launchedDesktops) ? raw.launchedDesktops : {},
+          mihomo: this.sanitizeMihomo(raw.mihomo),
+          mihomoRuntime: isPlainObject(raw.mihomoRuntime) ? raw.mihomoRuntime : null,
         };
       }
     } catch {
@@ -51,9 +96,28 @@ class Config {
   }
 
   set(patch) {
-    this.data = { ...this.data, ...patch };
+    const next = { ...this.data, ...patch };
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'proxyMode')) {
+      next.proxyMode = patch.proxyMode === 'external' ? 'external' : 'mihomo';
+    }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'mihomo')) {
+      next.mihomo = this.sanitizeMihomo({ ...this.data.mihomo, ...patch.mihomo });
+    }
+    this.data = next;
     this.save();
     return this.data;
+  }
+
+  setMihomo(patch) {
+    this.data.mihomo = this.sanitizeMihomo({ ...this.data.mihomo, ...(isPlainObject(patch) ? patch : {}) });
+    this.save();
+    return this.data.mihomo;
+  }
+
+  setMihomoRuntime(record) {
+    this.data.mihomoRuntime = isPlainObject(record) ? { ...record } : null;
+    this.save();
+    return this.data.mihomoRuntime;
   }
 
   sanitizeApp(raw) {

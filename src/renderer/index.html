@@ -42,6 +42,10 @@
     <div class="scope-header">
       <div class="etiquette">TUNNEL &amp; DIAGNOSTICS<span class="cn" data-i18n="g.tunnel">／ 隧道与网络诊断</span></div>
       <div class="scope-acts">
+        <div class="seg" id="proxyModeSeg" role="group" aria-label="代理模式">
+          <button type="button" data-mode="mihomo" aria-pressed="true" data-i18n="mode.mihomo">Mihomo 托管</button>
+          <button type="button" data-mode="external" aria-pressed="false" data-i18n="mode.external">外部代理</button>
+        </div>
         <button type="button" class="btn-copy btn-icon" id="btnToggleIp" data-i18n-title="toggleIp" aria-label="Toggle IP Visibility"></button>
         <button type="button" class="btn-copy" id="btnDiagnose" data-i18n="reDiagnose">测速 / 刷新 IP</button>
       </div>
@@ -82,23 +86,51 @@
     </div>
 
     <div class="proxy-strip" id="ch01" data-state="idle">
-      <div class="ps-row">
-        <i class="lamp" aria-hidden="true"></i>
-        <span class="ps-tag mono">CH01 PROXY</span>
-        <span class="ps-val mono" id="ch01Value">—</span>
-        <span class="ps-meta mono" id="ch01Meta"></span>
-        <div class="ps-acts">
-          <button type="button" class="btn-copy" id="btnRetarget" data-i18n="reprobe">重新探测</button>
-          <button type="button" class="btn-copy" id="btnProxyManual" data-i18n="manual">手动指定</button>
-          <button type="button" class="pf-toggle" id="preflightToggle" role="switch" aria-checked="true" data-i18n-title="pf.tip">
-            <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
-          </button>
+      <div id="mihomoRow" class="mihomo-row">
+        <div class="ps-row">
+          <i class="lamp" aria-hidden="true"></i>
+          <span class="ps-tag mono">CH01 MIHOMO</span>
+          <span class="ps-val mono" id="mihomoStatusVal">—</span>
+          <span class="mihomo-badge mono" id="mihomoLockBadge" data-i18n="mihomo.lockedBadge">严格锁定</span>
+          <div class="ps-acts">
+            <button type="button" class="btn-copy btn-primary" id="btnMihomoToggle" data-i18n="mihomo.start">启动 Mihomo</button>
+            <button type="button" class="btn-copy" id="btnMihomoRestart" hidden data-i18n="mihomo.restart">重启</button>
+            <button type="button" class="btn-copy btn-action" id="btnMihomoWebUI" disabled data-i18n="mihomo.webUi">Web 面板</button>
+            <button type="button" class="btn-copy" id="btnMihomoUpdateSub" data-i18n="mihomo.updateSub">更新订阅</button>
+            <button type="button" class="btn-copy" id="btnMihomoConfig" data-i18n="mihomo.config">配置</button>
+            <button type="button" class="pf-toggle" id="preflightToggleMihomo" role="switch" aria-checked="true" data-i18n-title="pf.tip">
+              <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
+            </button>
+          </div>
+        </div>
+        <div class="mihomo-meta mono">
+          <span id="mihomoMetaBin">—</span>
+          <span class="sep">·</span>
+          <span id="mihomoMetaSource">—</span>
+          <span class="sep">·</span>
+          <span id="mihomoMetaStrict" class="strict-ok">—</span>
         </div>
       </div>
-      <div class="ch-form" id="proxyForm" hidden>
-        <input class="input mono" id="proxyInput" type="text" data-i18n-ph="proxyPlaceholder" spellcheck="false">
-        <button type="button" class="btn" id="proxyApply" data-i18n="apply">写入</button>
-        <button type="button" class="btn ghost" id="proxyClear" data-i18n="clear">清除</button>
+
+      <div id="extProxyRow" hidden>
+        <div class="ps-row">
+          <i class="lamp" aria-hidden="true"></i>
+          <span class="ps-tag mono">CH01 PROXY</span>
+          <span class="ps-val mono" id="ch01Value">—</span>
+          <span class="ps-meta mono" id="ch01Meta"></span>
+          <div class="ps-acts">
+            <button type="button" class="btn-copy" id="btnRetarget" data-i18n="reprobe">重新探测</button>
+            <button type="button" class="btn-copy" id="btnProxyManual" data-i18n="manual">手动指定</button>
+            <button type="button" class="pf-toggle" id="preflightToggle" role="switch" aria-checked="true" data-i18n-title="pf.tip">
+              <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
+            </button>
+          </div>
+        </div>
+        <div class="ch-form" id="proxyForm" hidden>
+          <input class="input mono" id="proxyInput" type="text" data-i18n-ph="proxyPlaceholder" spellcheck="false">
+          <button type="button" class="btn" id="proxyApply" data-i18n="apply">写入</button>
+          <button type="button" class="btn ghost" id="proxyClear" data-i18n="clear">清除</button>
+        </div>
       </div>
     </div>
 
@@ -199,6 +231,89 @@
       <div class="modal-foot-right">
         <button type="button" class="btn ghost" id="btnModalCancel" data-i18n="modal.cancel">取消</button>
         <button type="button" class="btn" id="btnModalSave" data-i18n="modal.save">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="mihomoModal" hidden role="dialog" aria-modal="true" aria-labelledby="mModalTitle">
+  <div class="modal-card glass">
+    <div class="modal-head">
+      <div>
+        <h2 class="modal-title" id="mModalTitle" data-i18n="mModal.title">Mihomo 托管引擎配置</h2>
+        <p class="field-hint" data-i18n="mModal.subtitle">仅使用独立安装的 mihomo，运行目录与端口彻底隔离，不触碰 Clash Verge</p>
+      </div>
+      <button type="button" class="btn-copy" id="btnMihomoModalClose" aria-label="Close">×</button>
+    </div>
+
+    <div class="modal-grid">
+      <div class="field field-full">
+        <span class="field-label" data-i18n="mModal.binPath">独立 mihomo 二进制路径（留空则自动探测独立安装）</span>
+        <div class="path-row">
+          <input class="input mono" id="mBinPath" type="text" data-i18n-ph="mModal.binPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickMihomoBin" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="mBinHint"></p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="mModal.source">订阅配置来源（纯直连拉取，不走系统代理）</span>
+        <div class="seg seg-inline" id="mSourceSeg" role="group">
+          <button type="button" data-source="url" aria-pressed="true" data-i18n="mModal.srcUrl">订阅链接 URL</button>
+          <button type="button" data-source="file" aria-pressed="false" data-i18n="mModal.srcFile">本地 YAML 文件</button>
+        </div>
+      </div>
+
+      <div class="field field-full" id="mUrlGroup">
+        <input class="input mono" id="mSubUrl" type="text" data-i18n-ph="mModal.urlPh" spellcheck="false">
+        <p class="field-hint" data-i18n="mModal.urlHint">纯直连拉取至独立缓存目录并生成隔离 runtime.yaml；若直连失败会明确报错，可切换本地 YAML。</p>
+      </div>
+
+      <div class="field field-full" id="mFileGroup" hidden>
+        <div class="path-row">
+          <input class="input mono" id="mLocalYaml" type="text" data-i18n-ph="mModal.filePh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickMihomoYaml" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint" data-i18n="mModal.fileHint">只读原文件，在独立目录生成 runtime.yaml（绝不修改原 YAML）。</p>
+      </div>
+
+      <div class="field field-full modal-grid-2">
+        <label class="field">
+          <span class="field-label" data-i18n="mModal.port">混合代理端口 (mixed-port)</span>
+          <input class="input mono" id="mPort" type="number" min="1024" max="65535" value="7890">
+        </label>
+        <label class="field">
+          <span class="field-label" data-i18n="mModal.ctrlPort">控制器端口 (external-controller)</span>
+          <input class="input mono" id="mCtrlPort" type="number" min="1024" max="65535" value="19090">
+        </label>
+      </div>
+
+      <label class="field field-full">
+        <span class="field-label" data-i18n="mModal.secret">API Secret（留空将自动生成随机密钥）</span>
+        <input class="input mono" id="mSecret" type="text" spellcheck="false">
+      </label>
+
+      <div class="field field-full">
+        <div class="override-box">
+          <span class="field-label" data-i18n="mModal.overrideTitle">安全覆写项（启动前自动应用到 runtime.yaml）</span>
+          <code id="mOverridePreview">mixed-port: 7890 · external-controller: 127.0.0.1:19090 · tun.enable: false · external-ui: ui</code>
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <label class="switch-row">
+          <input type="checkbox" id="mStopOnQuit">
+          <span data-i18n="mModal.stopOnQuit">关闭 Proxy Launcher 时自动停止 Mihomo（默认关闭：后台常驻，下次打开自动重连）</span>
+        </label>
+      </div>
+    </div>
+
+    <p class="modal-err mono" id="mModalErr" hidden></p>
+
+    <div class="modal-foot">
+      <div class="modal-foot-right">
+        <button type="button" class="btn ghost" id="btnMihomoModalCancel" data-i18n="modal.cancel">取消</button>
+        <button type="button" class="btn" id="btnMihomoModalSave" data-i18n="modal.save">保存</button>
       </div>
     </div>
   </div>
