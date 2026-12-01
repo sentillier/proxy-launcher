@@ -9,6 +9,7 @@ const appResolve = require('../src/core/app-resolve');
 const launch = require('../src/core/launch');
 const proxy = require('../src/core/proxy');
 const mihomo = require('../src/core/mihomo');
+const proxybridge = require('../src/core/proxybridge');
 
 test('Config CRUD, launched tracking, and JSON import/export', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-cfg-'));
@@ -312,4 +313,202 @@ test('mihomo.js clash verge filtering, yaml validation, runtime overrides, and w
   assert.equal(localUrl, 'http://127.0.0.1:19090/ui/#/setup?http=true&hostname=127.0.0.1&port=19090&secret=abc');
   const onlineUrl = mihomo.buildWebUiUrl({ ctrlPort: 19090, secret: 'abc', local: false });
   assert.equal(onlineUrl, 'https://metacubex.github.io/metacubexd/#/setup?http=true&hostname=127.0.0.1&port=19090&secret=abc');
+});
+
+test('Config proxybridge and uiPanels defaults, sanitization, and persistence', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-pb-cfg-'));
+  try {
+    const cfg = new Config(tmpDir);
+    assert.equal(cfg.data.proxybridge.mode, 'gui');
+    assert.equal(cfg.data.proxybridge.cliArgs, '--profile Default');
+    assert.equal(cfg.data.proxybridge.stopOnQuit, false);
+    assert.equal(cfg.data.proxybridgeRuntime, null);
+    assert.deepEqual(cfg.data.uiPanels, { tunnel: false, envmap: false, console: true });
+
+    cfg.setProxyBridge({
+      mode: 'cli',
+      cliArgs: ' --profile Work --verbose 2 ',
+      stopOnQuit: true,
+      testUrl: 'invalid-url',
+    });
+    assert.equal(cfg.data.proxybridge.mode, 'cli');
+    assert.equal(cfg.data.proxybridge.cliArgs, '--profile Work --verbose 2');
+    assert.equal(cfg.data.proxybridge.stopOnQuit, true);
+    assert.equal(cfg.data.proxybridge.testUrl, 'https://www.google.com/generate_204');
+
+    cfg.setUiPanels({ tunnel: true, envmap: true, console: false });
+    assert.deepEqual(cfg.data.uiPanels, { tunnel: true, envmap: true, console: false });
+
+    cfg.setProxyBridgeRuntime({ pid: 7788, mode: 'cli', at: 1000, bootAt: 500 });
+    const reloaded = new Config(tmpDir);
+    assert.equal(reloaded.data.proxybridge.mode, 'cli');
+    assert.equal(reloaded.data.proxybridge.cliArgs, '--profile Work --verbose 2');
+    assert.equal(reloaded.data.proxybridgeRuntime.pid, 7788);
+    assert.deepEqual(reloaded.data.uiPanels, { tunnel: true, envmap: true, console: false });
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('launch.parseProcessArgsOutput and proxybridge process/mode/mutex classification', async () => {
+  const psArgsOut = [
+    ' 71996 /Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge',
+    ' 72410 /Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge --cli --profile Default --verbose 2',
+  ].join('\n');
+  const argsMap = launch.parseProcessArgsOutput(psArgsOut, 'darwin');
+  assert.equal(argsMap.get(71996), '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge');
+  assert.equal(argsMap.get(72410), '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge --cli --profile Default --verbose 2');
+
+  const procList = [
+    { pid: 93112, ppid: 1, comm: '/Library/SystemExtensions/ABC/com.interceptsuite.ProxyBridge.extension.systemextension/Contents/MacOS/com.interceptsuite.ProxyBridge.extension', name: 'com.interceptsuite.ProxyBridge.extension' },
+    { pid: 71996, ppid: 1, comm: '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge', name: 'ProxyBridge' },
+    { pid: 72410, ppid: 1, comm: '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge', name: 'ProxyBridge' },
+  ];
+
+  const picked = proxybridge.pickProxyBridgeProcesses(procList, {
+    guiPath: '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge',
+    cliPath: '/usr/local/bin/proxybridge',
+    platform: 'darwin',
+    selfPid: 99999,
+  });
+  assert.deepEqual(picked.map(p => p.pid), [71996, 72410]);
+  assert.equal(proxybridge.classifyInstanceMode(picked[0], argsMap.get(71996), { platform: 'darwin' }), 'gui');
+  assert.equal(proxybridge.classifyInstanceMode(picked[1], argsMap.get(72410), { platform: 'darwin' }), 'cli');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-pb-mgr-'));
+  try {
+    // Mocked manager: CLI running -> openUi & GUI start must be blocked by mutex
+    const mgrCliRunning = proxybridge.createManager(tmpDir, {
+      platform: 'darwin',
+      listProcesses: async () => [procList[0], procList[2]],
+      getProcessArgs: async () => new Map([[72410, argsMap.get(72410)]]),
+      checkSystemExtension: async () => ({ ok: true, state: 'active', detail: 'ok' }),
+      queryVersion: async () => ({ ok: true, version: '4.1.3' }),
+      queryProfiles: async () => ({ ok: true, profiles: [{ name: 'Default', active: true }] }),
+    });
+
+    const stCli = await mgrCliRunning.getStatus({ mode: 'gui', cliArgs: '--profile Default' }, {
+      pid: 72410,
+      mode: 'cli',
+      bootAt: Date.now() - os.uptime() * 1000,
+    });
+    assert.equal(stCli.running, true);
+    assert.equal(stCli.mode, 'cli');
+    assert.equal(stCli.source, 'managed');
+    assert.equal(stCli.configMismatch, true);
+
+    const openUiBlocked = await mgrCliRunning.openUi({ mode: 'cli' }, null);
+    assert.equal(openUiBlocked.ok, false);
+    assert.equal(openUiBlocked.errKey, 'err.pbMutexCliRunning');
+
+    const startGuiBlocked = await mgrCliRunning.start({ mode: 'gui' }, null);
+    assert.equal(startGuiBlocked.ok, false);
+    assert.equal(startGuiBlocked.errKey, 'err.pbMutexCliRunning');
+
+    // Mocked manager: external GUI running -> starting CLI must be blocked by mutex
+    const mgrExtGui = proxybridge.createManager(tmpDir, {
+      platform: 'darwin',
+      listProcesses: async () => [procList[0], procList[1]],
+      getProcessArgs: async () => new Map([[71996, argsMap.get(71996)]]),
+      checkSystemExtension: async () => ({ ok: true, state: 'active', detail: 'ok' }),
+      queryVersion: async () => ({ ok: true, version: '4.1.3' }),
+    });
+    const stGui = await mgrExtGui.getStatus({ mode: 'cli', cliArgs: '--profile Default' }, null);
+    assert.equal(stGui.running, true);
+    assert.equal(stGui.mode, 'gui');
+    assert.equal(stGui.source, 'external');
+    assert.equal(stGui.configMismatch, true);
+
+    const startCliBlocked = await mgrExtGui.start({ mode: 'cli', cliArgs: '--profile Default' }, null);
+    assert.equal(startCliBlocked.ok, false);
+    assert.equal(startCliBlocked.errKey, 'err.pbMutexGuiRunning');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('proxybridge.js macOS defaults plist parsing and 4-layer runTest with proxy chain probe', async () => {
+  assert.equal(proxybridge.extractProfileArg('--profile Work --verbose 2'), 'Work');
+  assert.equal(proxybridge.extractProfileArg('--profile="My Work"'), 'My Work');
+  assert.equal(proxybridge.extractProfileArg('--profile - --verbose 1'), null);
+
+  const defaultCfgB64 = Buffer.from(JSON.stringify([
+    { id: 'p1', name: 'mihomo', type: 'socks5', host: '127.0.0.1', port: 7890 },
+  ])).toString('base64');
+  const workCfgB64 = Buffer.from(JSON.stringify([
+    { id: 'p2', name: 'work-http', type: 'http', host: '127.0.0.1', port: 8888 },
+  ])).toString('base64');
+
+  const sampleXml = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>activeProfile</key><string>Default</string>
+  <key>defaultProxyId</key><string>p1</string>
+  <key>proxyConfigs</key><data>${defaultCfgB64}</data>
+  <key>proxyRules</key><array>
+    <dict><key>enabled</key><true/><key>name</key><string>r1</string></dict>
+    <dict><key>enabled</key><false/><key>name</key><string>r2</string></dict>
+  </array>
+  <key>profile.Work.defaultProxyId</key><string>p2</string>
+  <key>profile.Work.proxyConfigs</key><data>${workCfgB64}</data>
+  <key>profile.Work.proxyRules</key><array>
+    <dict><key>enabled</key><true/><key>name</key><string>rw1</string></dict>
+  </array>
+</dict></plist>`;
+
+  const parsedDefault = proxybridge.parseMacDefaultsPlist(sampleXml);
+  assert.equal(parsedDefault.ok, true);
+  assert.equal(parsedDefault.profileName, 'Default');
+  assert.equal(parsedDefault.defaultProxy.port, 7890);
+  assert.equal(parsedDefault.totalRules, 2);
+  assert.equal(parsedDefault.enabledRules, 1);
+
+  const parsedWork = proxybridge.parseMacDefaultsPlist(sampleXml, 'Work');
+  assert.equal(parsedWork.ok, true);
+  assert.equal(parsedWork.profileName, 'Work');
+  assert.equal(parsedWork.defaultProxy.type, 'http');
+  assert.equal(parsedWork.defaultProxy.port, 8888);
+  assert.equal(parsedWork.enabledRules, 1);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-pb-test-'));
+  try {
+    const mgr = proxybridge.createManager(tmpDir, {
+      platform: 'darwin',
+      listProcesses: async () => [
+        { pid: 71996, ppid: 1, comm: '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge', name: 'ProxyBridge' },
+      ],
+      getProcessArgs: async () => new Map([[71996, '/Applications/ProxyBridge.app/Contents/MacOS/ProxyBridge']]),
+      checkSystemExtension: async () => ({ ok: true, state: 'active', detail: 'activated enabled' }),
+      queryVersion: async () => ({ ok: true, version: '4.1.3' }),
+      queryProfiles: async () => ({ ok: true, profiles: [{ name: 'Default', active: true }] }),
+      readActiveProfile: async () => parsedDefault,
+      probeViaProxy: async (pbProxy, urlStr) => ({
+        ok: true,
+        status: 204,
+        rtt: 95,
+        via: `${pbProxy.type}://${pbProxy.host}:${pbProxy.port}`,
+        exitIp: '1.2.3.4',
+        url: urlStr,
+      }),
+    });
+
+    const passRes = await mgr.runTest({ mode: 'gui', testUrl: 'https://www.google.com/generate_204' }, null, {
+      upstreamChecker: async () => ({ ok: true, warn: false, summary: 'Mihomo 127.0.0.1:7890 reachable' }),
+      expectedUpstreamPort: 7890,
+    });
+    assert.equal(passRes.ok, true);
+    assert.equal(passRes.allOk, true);
+    assert.match(passRes.steps[3].summary, /HTTP 204 · 95ms via socks5:\/\/127\.0\.0\.1:7890/);
+    assert.match(passRes.steps[3].detail, /exit 1\.2\.3\.4/);
+
+    const mismatchRes = await mgr.runTest({ mode: 'gui', testUrl: 'https://www.google.com/generate_204' }, null, {
+      upstreamChecker: async () => ({ ok: true, warn: false, summary: 'Mihomo 127.0.0.1:7891 reachable' }),
+      expectedUpstreamPort: 7891,
+    });
+    assert.equal(mismatchRes.ok, true);
+    assert.equal(mismatchRes.allOk, false);
+    assert.equal(mismatchRes.steps[2].warn, true);
+    assert.match(mismatchRes.steps[2].detail, /port mismatch: ProxyBridge :7890 != Mihomo :7891/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

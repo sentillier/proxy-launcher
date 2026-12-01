@@ -13,6 +13,21 @@ const DEFAULT_MIHOMO_CONFIG = {
   lastSubUpdatedAt: null,
 };
 
+const DEFAULT_PROXYBRIDGE_CONFIG = {
+  mode: 'gui',
+  guiPath: '',
+  cliPath: '',
+  cliArgs: '--profile Default',
+  stopOnQuit: false,
+  testUrl: 'https://www.google.com/generate_204',
+};
+
+const DEFAULT_UI_PANELS = {
+  tunnel: false,
+  envmap: false,
+  console: true,
+};
+
 function generateAppId() {
   return `app_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -40,8 +55,40 @@ class Config {
       launchedDesktops: {},
       mihomo: { ...DEFAULT_MIHOMO_CONFIG },
       mihomoRuntime: null,
+      proxybridge: { ...DEFAULT_PROXYBRIDGE_CONFIG },
+      proxybridgeRuntime: null,
+      uiPanels: { ...DEFAULT_UI_PANELS },
     };
     this.load();
+  }
+
+  sanitizeProxyBridge(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+    const mode = src.mode === 'cli' ? 'cli' : 'gui';
+    const guiPath = typeof src.guiPath === 'string' ? src.guiPath.trim() : '';
+    const cliPath = typeof src.cliPath === 'string' ? src.cliPath.trim() : '';
+    const cliArgs = src.cliArgs === undefined
+      ? DEFAULT_PROXYBRIDGE_CONFIG.cliArgs
+      : (typeof src.cliArgs === 'string' ? src.cliArgs.trim() : '');
+    const rawTestUrl = typeof src.testUrl === 'string' ? src.testUrl.trim() : '';
+    const testUrl = /^https?:\/\/.+/i.test(rawTestUrl) ? rawTestUrl : DEFAULT_PROXYBRIDGE_CONFIG.testUrl;
+    return {
+      mode,
+      guiPath,
+      cliPath,
+      cliArgs,
+      stopOnQuit: Boolean(src.stopOnQuit),
+      testUrl,
+    };
+  }
+
+  sanitizeUiPanels(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+    return {
+      tunnel: typeof src.tunnel === 'boolean' ? src.tunnel : DEFAULT_UI_PANELS.tunnel,
+      envmap: typeof src.envmap === 'boolean' ? src.envmap : DEFAULT_UI_PANELS.envmap,
+      console: typeof src.console === 'boolean' ? src.console : DEFAULT_UI_PANELS.console,
+    };
   }
 
   sanitizeMihomo(raw) {
@@ -79,6 +126,9 @@ class Config {
           launchedDesktops: isPlainObject(raw.launchedDesktops) ? raw.launchedDesktops : {},
           mihomo: this.sanitizeMihomo(raw.mihomo),
           mihomoRuntime: isPlainObject(raw.mihomoRuntime) ? raw.mihomoRuntime : null,
+          proxybridge: this.sanitizeProxyBridge(raw.proxybridge),
+          proxybridgeRuntime: isPlainObject(raw.proxybridgeRuntime) ? raw.proxybridgeRuntime : null,
+          uiPanels: this.sanitizeUiPanels(raw.uiPanels),
         };
       }
     } catch {
@@ -103,6 +153,12 @@ class Config {
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'mihomo')) {
       next.mihomo = this.sanitizeMihomo({ ...this.data.mihomo, ...patch.mihomo });
     }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'proxybridge')) {
+      next.proxybridge = this.sanitizeProxyBridge({ ...this.data.proxybridge, ...patch.proxybridge });
+    }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'uiPanels')) {
+      next.uiPanels = this.sanitizeUiPanels({ ...this.data.uiPanels, ...patch.uiPanels });
+    }
     this.data = next;
     this.save();
     return this.data;
@@ -118,6 +174,24 @@ class Config {
     this.data.mihomoRuntime = isPlainObject(record) ? { ...record } : null;
     this.save();
     return this.data.mihomoRuntime;
+  }
+
+  setProxyBridge(patch) {
+    this.data.proxybridge = this.sanitizeProxyBridge({ ...this.data.proxybridge, ...(isPlainObject(patch) ? patch : {}) });
+    this.save();
+    return this.data.proxybridge;
+  }
+
+  setProxyBridgeRuntime(record) {
+    this.data.proxybridgeRuntime = isPlainObject(record) ? { ...record } : null;
+    this.save();
+    return this.data.proxybridgeRuntime;
+  }
+
+  setUiPanels(patch) {
+    this.data.uiPanels = this.sanitizeUiPanels({ ...this.data.uiPanels, ...(isPlainObject(patch) ? patch : {}) });
+    this.save();
+    return this.data.uiPanels;
   }
 
   sanitizeApp(raw) {
@@ -253,3 +327,5 @@ class Config {
 
 module.exports = Config;
 module.exports.generateAppId = generateAppId;
+module.exports.DEFAULT_PROXYBRIDGE_CONFIG = DEFAULT_PROXYBRIDGE_CONFIG;
+module.exports.DEFAULT_UI_PANELS = DEFAULT_UI_PANELS;

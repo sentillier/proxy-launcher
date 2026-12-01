@@ -10,7 +10,7 @@
 <div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
 <div class="grain" aria-hidden="true"></div>
 
-<div class="chassis">
+<div class="chassis" id="chassis" data-has-console="true">
   <header class="rail">
     <div class="plate">
       <h1 class="plate-model">PROXY·LAUNCHER <em>MK-1</em></h1>
@@ -20,6 +20,48 @@
     <div class="rail-right">
       <span class="chip" id="osChip">—</span>
       <span class="chip ghost" id="revChip">REV —</span>
+      <div class="modules-wrap" id="modulesWrap">
+        <button type="button" class="btn-modules" id="btnModulesMenu" aria-expanded="false" aria-haspopup="true">
+          <span aria-hidden="true">⊞</span>
+          <span data-i18n="mod.btn">模块</span>
+          <span class="mod-count" id="modCountBadge">1/3</span>
+        </button>
+        <div class="modules-popover" id="modulesPopover" hidden role="menu">
+          <div class="pop-title">
+            <span data-i18n="mod.title">辅助面板可见性</span>
+            <span class="mono" id="modPopCount">1 / 3</span>
+          </div>
+          <div class="pop-list">
+            <label class="pop-item">
+              <div class="pop-item-main">
+                <span class="pop-item-name" data-i18n="mod.tunnel">隧道与网络诊断</span>
+                <span class="pop-item-sub">TUNNEL &amp; DIAGNOSTICS</span>
+              </div>
+              <input type="checkbox" data-panel="tunnel">
+            </label>
+            <label class="pop-item">
+              <div class="pop-item-main">
+                <span class="pop-item-name" data-i18n="mod.envmap">注入变量预览</span>
+                <span class="pop-item-sub">INJECTION MAP</span>
+              </div>
+              <input type="checkbox" data-panel="envmap">
+            </label>
+            <label class="pop-item">
+              <div class="pop-item-main">
+                <span class="pop-item-name" data-i18n="mod.console">实时日志</span>
+                <span class="pop-item-sub">CONSOLE</span>
+              </div>
+              <input type="checkbox" data-panel="console" checked>
+            </label>
+          </div>
+          <div class="pop-presets">
+            <button type="button" data-preset="compact" class="active" data-i18n="mod.presetCompact">精简模式</button>
+            <button type="button" data-preset="full" data-i18n="mod.presetFull">完整模式</button>
+            <button type="button" data-preset="minimal" data-i18n="mod.presetMinimal">极简模式</button>
+          </div>
+          <p class="pop-note" data-i18n="mod.note">核心引擎区与启动台常驻显示；隐藏隧道诊断时自动跳过后台测速。</p>
+        </div>
+      </div>
       <div class="seg" id="langSeg" role="group" aria-label="语言 / Language">
         <button type="button" data-lang="zh">中</button>
         <button type="button" data-lang="en">EN</button>
@@ -38,14 +80,95 @@
     </div>
   </header>
 
-  <section class="scope glass" aria-label="隧道连通性与全局代理">
-    <div class="scope-header">
-      <div class="etiquette">TUNNEL &amp; DIAGNOSTICS<span class="cn" data-i18n="g.tunnel">／ 隧道与网络诊断</span></div>
-      <div class="scope-acts">
+  <section class="engines glass" aria-label="代理与透明桥接引擎">
+    <div class="engines-head">
+      <div class="etiquette">PROXY &amp; BRIDGE ENGINES<span class="cn" data-i18n="g.engines">／ 代理与透明桥接引擎</span></div>
+      <div class="engines-acts">
         <div class="seg" id="proxyModeSeg" role="group" aria-label="代理模式">
           <button type="button" data-mode="mihomo" aria-pressed="true" data-i18n="mode.mihomo">Mihomo 托管</button>
           <button type="button" data-mode="external" aria-pressed="false" data-i18n="mode.external">外部代理</button>
         </div>
+        <button type="button" class="pf-toggle" id="preflightToggle" role="switch" aria-checked="true" data-i18n-title="pf.tip">
+          <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
+        </button>
+      </div>
+    </div>
+
+    <div class="channel-block" id="ch01" data-state="idle">
+      <div id="mihomoRow" class="mihomo-row">
+        <div class="ps-row">
+          <i class="lamp" aria-hidden="true"></i>
+          <span class="ps-tag mono">CH01 MIHOMO</span>
+          <span class="ps-val mono" id="mihomoStatusVal">—</span>
+          <span class="mihomo-badge mono" id="mihomoLockBadge" data-i18n="mihomo.lockedBadge">严格锁定</span>
+          <div class="ps-acts">
+            <button type="button" class="btn-copy btn-primary" id="btnMihomoToggle" data-i18n="mihomo.start">启动 Mihomo</button>
+            <button type="button" class="btn-copy" id="btnMihomoRestart" hidden data-i18n="mihomo.restart">重启</button>
+            <button type="button" class="btn-copy btn-action" id="btnMihomoWebUI" disabled data-i18n="mihomo.webUi">Web 面板</button>
+            <button type="button" class="btn-copy" id="btnMihomoUpdateSub" data-i18n="mihomo.updateSub">更新订阅</button>
+            <button type="button" class="btn-copy" id="btnMihomoConfig" data-i18n="mihomo.config">配置</button>
+          </div>
+        </div>
+        <div class="mihomo-meta mono">
+          <span id="mihomoMetaBin">—</span>
+          <span class="sep">·</span>
+          <span id="mihomoMetaSource">—</span>
+          <span class="sep">·</span>
+          <span id="mihomoMetaStrict" class="strict-ok">—</span>
+        </div>
+      </div>
+
+      <div id="extProxyRow" hidden>
+        <div class="ps-row">
+          <i class="lamp" aria-hidden="true"></i>
+          <span class="ps-tag mono">CH01 PROXY</span>
+          <span class="ps-val mono" id="ch01Value">—</span>
+          <span class="ps-meta mono" id="ch01Meta"></span>
+          <div class="ps-acts">
+            <button type="button" class="btn-copy" id="btnRetarget" data-i18n="reprobe">重新探测</button>
+            <button type="button" class="btn-copy" id="btnProxyManual" data-i18n="manual">手动指定</button>
+          </div>
+        </div>
+        <div class="ch-form" id="proxyForm" hidden>
+          <input class="input mono" id="proxyInput" type="text" data-i18n-ph="proxyPlaceholder" spellcheck="false">
+          <button type="button" class="btn" id="proxyApply" data-i18n="apply">写入</button>
+          <button type="button" class="btn ghost" id="proxyClear" data-i18n="clear">清除</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="channel-block" id="ch02" data-state="idle">
+      <div class="ps-row">
+        <i class="lamp" aria-hidden="true"></i>
+        <span class="ps-tag mono">CH02 PROXYBRIDGE</span>
+        <span class="ps-val mono" id="pbStatusVal">—</span>
+        <span class="badge-pill" id="pbModeBadge" hidden>GUI</span>
+        <span class="badge-pill" id="pbSourceBadge" hidden>—</span>
+        <div class="ps-acts">
+          <button type="button" class="btn-copy btn-primary" id="btnPbToggle" data-i18n="pb.start">启动 ProxyBridge</button>
+          <button type="button" class="btn-copy btn-action" id="btnPbTest" data-i18n="pb.test">测试</button>
+          <button type="button" class="btn-copy" id="btnPbOpenUi" disabled data-i18n="pb.openUi">打开界面</button>
+          <button type="button" class="btn-copy" id="btnPbConfig" data-i18n="pb.config">配置</button>
+        </div>
+      </div>
+      <div class="mihomo-meta mono">
+        <span id="pbMetaVer">—</span>
+        <span class="sep">·</span>
+        <span id="pbMetaExt">—</span>
+        <span class="sep">·</span>
+        <span id="pbMetaCfg">—</span>
+        <span class="sep">·</span>
+        <span id="pbMetaTest">Test: —</span>
+      </div>
+    </div>
+
+    <p class="hint-mac" id="hintMac"><span data-i18n="hintMacA"></span><code>xattr -d com.apple.quarantine</code><span data-i18n="hintMacB"></span></p>
+  </section>
+
+  <section class="tunnel-panel glass" id="panelTunnel" hidden aria-label="隧道连通性与诊断">
+    <div class="tunnel-head">
+      <div class="etiquette">TUNNEL &amp; DIAGNOSTICS<span class="cn" data-i18n="g.tunnel">／ 隧道与网络诊断</span></div>
+      <div class="scope-acts">
         <button type="button" class="btn-copy btn-icon" id="btnToggleIp" data-i18n-title="toggleIp" aria-label="Toggle IP Visibility"></button>
         <button type="button" class="btn-copy" id="btnDiagnose" data-i18n="reDiagnose">测速 / 刷新 IP</button>
       </div>
@@ -84,57 +207,6 @@
         </div>
       </div>
     </div>
-
-    <div class="proxy-strip" id="ch01" data-state="idle">
-      <div id="mihomoRow" class="mihomo-row">
-        <div class="ps-row">
-          <i class="lamp" aria-hidden="true"></i>
-          <span class="ps-tag mono">CH01 MIHOMO</span>
-          <span class="ps-val mono" id="mihomoStatusVal">—</span>
-          <span class="mihomo-badge mono" id="mihomoLockBadge" data-i18n="mihomo.lockedBadge">严格锁定</span>
-          <div class="ps-acts">
-            <button type="button" class="btn-copy btn-primary" id="btnMihomoToggle" data-i18n="mihomo.start">启动 Mihomo</button>
-            <button type="button" class="btn-copy" id="btnMihomoRestart" hidden data-i18n="mihomo.restart">重启</button>
-            <button type="button" class="btn-copy btn-action" id="btnMihomoWebUI" disabled data-i18n="mihomo.webUi">Web 面板</button>
-            <button type="button" class="btn-copy" id="btnMihomoUpdateSub" data-i18n="mihomo.updateSub">更新订阅</button>
-            <button type="button" class="btn-copy" id="btnMihomoConfig" data-i18n="mihomo.config">配置</button>
-            <button type="button" class="pf-toggle" id="preflightToggleMihomo" role="switch" aria-checked="true" data-i18n-title="pf.tip">
-              <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
-            </button>
-          </div>
-        </div>
-        <div class="mihomo-meta mono">
-          <span id="mihomoMetaBin">—</span>
-          <span class="sep">·</span>
-          <span id="mihomoMetaSource">—</span>
-          <span class="sep">·</span>
-          <span id="mihomoMetaStrict" class="strict-ok">—</span>
-        </div>
-      </div>
-
-      <div id="extProxyRow" hidden>
-        <div class="ps-row">
-          <i class="lamp" aria-hidden="true"></i>
-          <span class="ps-tag mono">CH01 PROXY</span>
-          <span class="ps-val mono" id="ch01Value">—</span>
-          <span class="ps-meta mono" id="ch01Meta"></span>
-          <div class="ps-acts">
-            <button type="button" class="btn-copy" id="btnRetarget" data-i18n="reprobe">重新探测</button>
-            <button type="button" class="btn-copy" id="btnProxyManual" data-i18n="manual">手动指定</button>
-            <button type="button" class="pf-toggle" id="preflightToggle" role="switch" aria-checked="true" data-i18n-title="pf.tip">
-              <i aria-hidden="true"></i><b data-i18n="pf.label">校验</b>
-            </button>
-          </div>
-        </div>
-        <div class="ch-form" id="proxyForm" hidden>
-          <input class="input mono" id="proxyInput" type="text" data-i18n-ph="proxyPlaceholder" spellcheck="false">
-          <button type="button" class="btn" id="proxyApply" data-i18n="apply">写入</button>
-          <button type="button" class="btn ghost" id="proxyClear" data-i18n="clear">清除</button>
-        </div>
-      </div>
-    </div>
-
-    <p class="hint-mac" id="hintMac"><span data-i18n="hintMacA"></span><code>xattr -d com.apple.quarantine</code><span data-i18n="hintMacB"></span></p>
   </section>
 
   <main class="deck" aria-label="多应用注入与启动">
@@ -149,7 +221,7 @@
     <div class="deck-grid" id="deckGrid"></div>
   </main>
 
-  <section class="envmap glass" aria-label="注入变量预览">
+  <section class="envmap glass" id="panelEnvmap" hidden aria-label="注入变量预览">
     <div class="env-header">
       <div class="etiquette">INJECTION MAP<span class="cn" id="envTitleCn">／ 将写入子进程环境</span></div>
       <div class="copy-bar" id="copyBar"></div>
@@ -159,7 +231,7 @@
     <p class="env-note" data-i18n="envNote"></p>
   </section>
 
-  <aside class="console glass" aria-label="日志">
+  <aside class="console glass" id="panelConsole" aria-label="日志">
     <div class="etiquette">CONSOLE<span class="cn" data-i18n="g.console">／ 日志</span></div>
     <div class="console-body mono" id="consoleBody"></div>
     <div class="console-foot mono">
@@ -314,6 +386,76 @@
       <div class="modal-foot-right">
         <button type="button" class="btn ghost" id="btnMihomoModalCancel" data-i18n="modal.cancel">取消</button>
         <button type="button" class="btn" id="btnMihomoModalSave" data-i18n="modal.save">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="proxybridgeModal" hidden role="dialog" aria-modal="true" aria-labelledby="pbModalTitle">
+  <div class="modal-card glass">
+    <div class="modal-head">
+      <div>
+        <h2 class="modal-title" id="pbModalTitle" data-i18n="pbModal.title">ProxyBridge 透明代理配置</h2>
+        <p class="field-hint" data-i18n="pbModal.subtitle">独立并行进程托管 · 支持 GUI 应用与 CLI 无头模式（两者互斥不可同时控制扩展）</p>
+      </div>
+      <button type="button" class="btn-copy" id="btnPbModalClose" aria-label="Close">×</button>
+    </div>
+
+    <div class="modal-grid">
+      <div class="field field-full">
+        <span class="field-label" data-i18n="pbModal.mode">运行模式</span>
+        <div class="seg seg-inline" id="pbModeSeg" role="group">
+          <button type="button" data-pb-mode="gui" aria-pressed="true" data-i18n="pbModal.modeGui">GUI 模式</button>
+          <button type="button" data-pb-mode="cli" aria-pressed="false" data-i18n="pbModal.modeCli">CLI 模式</button>
+        </div>
+        <p class="field-hint warn" data-i18n="pbModal.mutexHint">提示：GUI 与 CLI 共用同一系统扩展；若另一模式正在运行，需先手动停止后再启动。</p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="pbModal.guiPath">GUI 应用路径（留空自动探测）</span>
+        <div class="path-row">
+          <input class="input mono" id="pbGuiPath" type="text" data-i18n-ph="pbModal.guiPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickPbGui" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="pbGuiHint"></p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="pbModal.cliPath">CLI 可执行文件路径（留空自动探测）</span>
+        <div class="path-row">
+          <input class="input mono" id="pbCliPath" type="text" data-i18n-ph="pbModal.cliPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickPbCli" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="pbCliHint"></p>
+      </div>
+
+      <div class="field field-full">
+        <div class="cli-box" id="pbCliArgsBox">
+          <span class="field-label" data-i18n="pbModal.cliArgs">CLI 自定义启动参数（纯手动输入）</span>
+          <input class="input mono" id="pbCliArgs" type="text" data-i18n-ph="pbModal.cliArgsPh" spellcheck="false">
+          <p class="field-hint" data-i18n="pbModal.cliArgsHint">默认：--profile Default。支持完整参数串（如 --profile Work --verbose 2），运行时禁用「打开界面」按钮。</p>
+        </div>
+      </div>
+
+      <label class="field field-full">
+        <span class="field-label" data-i18n="pbModal.testUrl">分层测试第 4 步 · 无代理探针 URL</span>
+        <input class="input mono" id="pbTestUrl" type="text" data-i18n-ph="pbModal.testUrlPh" spellcheck="false">
+      </label>
+
+      <div class="field field-full">
+        <label class="switch-row">
+          <input type="checkbox" id="pbStopOnQuit">
+          <span data-i18n="pbModal.stopOnQuit">关闭 Proxy Launcher 时自动停止托管的 ProxyBridge（默认关闭：后台常驻）</span>
+        </label>
+      </div>
+    </div>
+
+    <p class="modal-err mono" id="pbModalErr" hidden></p>
+
+    <div class="modal-foot">
+      <div class="modal-foot-right">
+        <button type="button" class="btn ghost" id="btnPbModalCancel" data-i18n="modal.cancel">取消</button>
+        <button type="button" class="btn" id="btnPbModalSave" data-i18n="modal.save">保存</button>
       </div>
     </div>
   </div>

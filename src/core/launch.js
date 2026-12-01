@@ -17,6 +17,78 @@ function parseProcessList(text, platform = process.platform) {
   }).filter(Boolean);
 }
 
+function parseProcessArgsOutput(text, platform = process.platform) {
+  const map = new Map();
+  if (!text) return map;
+  if (platform === 'win32') {
+    const trimmed = String(text).trim();
+    if (!trimmed) return map;
+    if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const items = Array.isArray(parsed) ? parsed : [parsed];
+        for (const item of items) {
+          if (item && Number.isInteger(Number(item.ProcessId)) && Number(item.ProcessId) > 0) {
+            map.set(Number(item.ProcessId), String(item.CommandLine || '').trim());
+          }
+        }
+        return map;
+      } catch {
+        /* fallback to line parsing */
+      }
+    }
+    for (const line of trimmed.split(/\r?\n/)) {
+      const idx = line.indexOf('|');
+      if (idx <= 0) continue;
+      const pid = Number(line.slice(0, idx).trim());
+      if (Number.isInteger(pid) && pid > 0) {
+        map.set(pid, line.slice(idx + 1).trim());
+      }
+    }
+    return map;
+  }
+
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = line.match(/^\s*(\d+)\s+(.*)$/);
+    if (!m) continue;
+    const pid = Number(m[1]);
+    if (Number.isInteger(pid) && pid > 0) {
+      map.set(pid, m[2].trim());
+    }
+  }
+  return map;
+}
+
+function getProcessArgs(pids, platform = process.platform) {
+  const uniquePids = Array.from(new Set(
+    (Array.isArray(pids) ? pids : []).map(Number).filter(p => Number.isInteger(p) && p > 0),
+  ));
+  if (!uniquePids.length) return Promise.resolve(new Map());
+
+  if (platform === 'win32') {
+    const idFilter = uniquePids.map(p => `ProcessId=${p}`).join(' OR ');
+    const script = `Get-CimInstance Win32_Process -Filter "${idFilter}" | ForEach-Object { "$($_.ProcessId)|$($_.CommandLine)" }`;
+    return new Promise(resolve => {
+      execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+        windowsHide: true,
+        timeout: 4000,
+        maxBuffer: 2 * 1024 * 1024,
+      }, (_err, stdout) => {
+        resolve(parseProcessArgsOutput(String(stdout || ''), 'win32'));
+      });
+    });
+  }
+
+  return new Promise(resolve => {
+    execFile('ps', ['-p', uniquePids.join(','), '-o', 'pid=,args='], {
+      timeout: 4000,
+      maxBuffer: 2 * 1024 * 1024,
+    }, (_err, stdout) => {
+      resolve(parseProcessArgsOutput(String(stdout || ''), platform));
+    });
+  });
+}
+
 function listProcesses() {
   const [cmd, args] = process.platform === 'win32'
     ? ['tasklist', ['/FO', 'CSV', '/NH']]
@@ -473,6 +545,8 @@ function launchCli(ep, appProfile, { type, workDir } = {}) {
 
 module.exports = {
   parseProcessList,
+  parseProcessArgsOutput,
+  getProcessArgs,
   listProcesses,
   bundleRootOf,
   pickRunning,

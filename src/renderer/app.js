@@ -4,7 +4,11 @@ const tunnel = document.querySelector('.tunnel');
 
 const els = {
   root: document.documentElement,
+  chassis: $('chassis'),
   osChip: $('osChip'), revChip: $('revChip'), langSeg: $('langSeg'), themeSeg: $('themeSeg'),
+  modulesWrap: $('modulesWrap'), btnModulesMenu: $('btnModulesMenu'),
+  modCountBadge: $('modCountBadge'), modPopCount: $('modPopCount'), modulesPopover: $('modulesPopover'),
+  panelTunnel: $('panelTunnel'), panelEnvmap: $('panelEnvmap'), panelConsole: $('panelConsole'),
   nodeLocal: $('nodeLocal'), nodeProxy: $('nodeProxy'),
   localIpReadout: $('localIpReadout'),
   proxyReadout: $('proxyReadout'), proxyKindReadout: $('proxyKindReadout'),
@@ -17,8 +21,11 @@ const els = {
   mihomoStatusVal: $('mihomoStatusVal'), mihomoLockBadge: $('mihomoLockBadge'),
   btnMihomoToggle: $('btnMihomoToggle'), btnMihomoRestart: $('btnMihomoRestart'),
   btnMihomoWebUI: $('btnMihomoWebUI'), btnMihomoUpdateSub: $('btnMihomoUpdateSub'),
-  btnMihomoConfig: $('btnMihomoConfig'), preflightToggleMihomo: $('preflightToggleMihomo'),
+  btnMihomoConfig: $('btnMihomoConfig'),
   mihomoMetaBin: $('mihomoMetaBin'), mihomoMetaSource: $('mihomoMetaSource'), mihomoMetaStrict: $('mihomoMetaStrict'),
+  ch02: $('ch02'), pbStatusVal: $('pbStatusVal'), pbModeBadge: $('pbModeBadge'), pbSourceBadge: $('pbSourceBadge'),
+  btnPbToggle: $('btnPbToggle'), btnPbTest: $('btnPbTest'), btnPbOpenUi: $('btnPbOpenUi'), btnPbConfig: $('btnPbConfig'),
+  pbMetaVer: $('pbMetaVer'), pbMetaExt: $('pbMetaExt'), pbMetaCfg: $('pbMetaCfg'), pbMetaTest: $('pbMetaTest'),
   btnRetarget: $('btnRetarget'), btnProxyManual: $('btnProxyManual'), preflightToggle: $('preflightToggle'),
   proxyForm: $('proxyForm'), proxyInput: $('proxyInput'), proxyApply: $('proxyApply'), proxyClear: $('proxyClear'),
   deckGrid: $('deckGrid'), btnAddApp: $('btnAddApp'), btnImportApps: $('btnImportApps'), btnExportApps: $('btnExportApps'),
@@ -40,6 +47,12 @@ const els = {
   mPort: $('mPort'), mCtrlPort: $('mCtrlPort'), mSecret: $('mSecret'),
   mOverridePreview: $('mOverridePreview'), mStopOnQuit: $('mStopOnQuit'),
   mModalErr: $('mModalErr'), btnMihomoModalCancel: $('btnMihomoModalCancel'), btnMihomoModalSave: $('btnMihomoModalSave'),
+
+  pbModal: $('proxybridgeModal'), btnPbModalClose: $('btnPbModalClose'),
+  pbModeSeg: $('pbModeSeg'), pbGuiPath: $('pbGuiPath'), btnPickPbGui: $('btnPickPbGui'), pbGuiHint: $('pbGuiHint'),
+  pbCliPath: $('pbCliPath'), btnPickPbCli: $('btnPickPbCli'), pbCliHint: $('pbCliHint'),
+  pbCliArgsBox: $('pbCliArgsBox'), pbCliArgs: $('pbCliArgs'), pbTestUrl: $('pbTestUrl'), pbStopOnQuit: $('pbStopOnQuit'),
+  pbModalErr: $('pbModalErr'), btnPbModalCancel: $('btnPbModalCancel'), btnPbModalSave: $('btnPbModalSave'),
 };
 
 let appName = { en: 'Proxy Launcher', zh: '代理注入启动器' };
@@ -140,6 +153,19 @@ const state = {
   },
   mihomoStatus: null,
   mihomoBusy: null, // 'starting' | 'stopping' | 'restarting' | 'updating' | null
+  pbConfig: {
+    mode: 'gui',
+    guiPath: '',
+    cliPath: '',
+    cliArgs: '--profile Default',
+    stopOnQuit: false,
+    testUrl: 'https://www.google.com/generate_204',
+  },
+  pbStatus: null,
+  pbBusy: null, // 'starting' | 'stopping' | 'testing' | null
+  pbLastTest: '—',
+  pbLastTestOk: null,
+  uiPanels: { tunnel: false, envmap: false, console: true },
   lockedReason: 'stopped', // 'stopped' | 'unreachable' | null
   best: null,
   noProxy: 'localhost,127.0.0.1,::1',
@@ -157,6 +183,7 @@ const state = {
   logs: [],
   modal: { open: false, editId: null, kind: 'desktop', bundlePath: null, templateId: null },
   mihomoModal: { open: false, sourceType: 'url' },
+  pbModal: { open: false, mode: 'gui' },
 };
 
 let statusBusy = false;
@@ -288,6 +315,9 @@ function setState(el, s) { if (el) el.dataset.state = s; }
 
 function applyStatus(res, render = true) {
   state.statusByAppId = (res && res.byAppId) || {};
+  if (res && res.proxybridgeStatus) {
+    state.pbStatus = res.proxybridgeStatus;
+  }
   if (res && res.mihomoStatus) {
     const wasRunning = state.mihomoStatus && state.mihomoStatus.running;
     state.mihomoStatus = res.mihomoStatus;
@@ -311,6 +341,7 @@ function applyStatus(res, render = true) {
   }
   if (render) {
     renderProxy();
+    renderProxyBridge();
     renderDeck();
   }
 }
@@ -422,6 +453,143 @@ function renderProxy() {
   setState(els.ch01, 'ok');
   els.ch01Value.textContent = url(b);
   els.ch01Meta.textContent = t('ch01.okMeta', { kind: b.kind, origin: b.origin });
+}
+
+function renderUiPanels() {
+  const { tunnel: showTunnel, envmap: showEnv, console: showCon } = state.uiPanels || {};
+  if (els.panelTunnel) els.panelTunnel.hidden = !showTunnel;
+  if (els.panelEnvmap) els.panelEnvmap.hidden = !showEnv;
+  if (els.panelConsole) els.panelConsole.hidden = !showCon;
+  if (els.chassis) els.chassis.dataset.hasConsole = String(Boolean(showCon));
+
+  const count = [showTunnel, showEnv, showCon].filter(Boolean).length;
+  if (els.modCountBadge) els.modCountBadge.textContent = `${count}/3`;
+  if (els.modPopCount) els.modPopCount.textContent = `${count} / 3`;
+
+  if (els.modulesPopover) {
+    els.modulesPopover.querySelectorAll('input[data-panel]').forEach(inp => {
+      inp.checked = Boolean(state.uiPanels[inp.dataset.panel]);
+    });
+    const isCompact = !showTunnel && !showEnv && Boolean(showCon);
+    const isFull = Boolean(showTunnel) && Boolean(showEnv) && Boolean(showCon);
+    const isMinimal = !showTunnel && !showEnv && !showCon;
+    els.modulesPopover.querySelectorAll('button[data-preset]').forEach(btn => {
+      const p = btn.dataset.preset;
+      const active = (p === 'compact' && isCompact) || (p === 'full' && isFull) || (p === 'minimal' && isMinimal);
+      btn.classList.toggle('active', active);
+    });
+  }
+}
+
+function renderProxyBridge() {
+  if (!els.ch02) return;
+  const pc = state.pbConfig || {};
+  const ps = state.pbStatus || {};
+  const busy = state.pbBusy;
+  const running = Boolean(ps.running);
+  const activeMode = ps.mode || null;
+  const cfgMode = pc.mode === 'cli' ? 'cli' : 'gui';
+
+  const hasBin = Boolean(ps.guiDetected || ps.cliDetected || pc.guiPath || pc.cliPath);
+  const ext = ps.extension;
+  const extBad = Boolean(ext && !ext.ok && ext.state !== 'unknown');
+
+  if (busy) {
+    setState(els.ch02, 'scan');
+  } else if (!hasBin || extBad || ps.configMismatch || state.pbLastTestOk === false) {
+    setState(els.ch02, 'fail');
+  } else if (running) {
+    setState(els.ch02, 'ok');
+  } else {
+    setState(els.ch02, 'idle');
+  }
+
+  if (busy === 'starting') {
+    els.pbStatusVal.textContent = t('pb.statusStarting', { mode: cfgMode.toUpperCase() });
+  } else if (busy === 'stopping') {
+    els.pbStatusVal.textContent = t('pb.statusStopping');
+  } else if (running) {
+    els.pbStatusVal.textContent = t('pb.statusRunning', { pid: ps.pid || '—' });
+  } else {
+    els.pbStatusVal.textContent = t('pb.statusStopped');
+  }
+
+  if (running) {
+    els.pbModeBadge.hidden = false;
+    els.pbModeBadge.textContent = (activeMode || 'gui').toUpperCase();
+    els.pbModeBadge.className = `badge-pill ${activeMode === 'cli' ? 'warn' : 'ok'}`;
+    els.pbSourceBadge.hidden = false;
+    els.pbSourceBadge.textContent = t(ps.source === 'managed' ? 'pb.sourceManaged' : 'pb.sourceExternal');
+    els.pbSourceBadge.className = `badge-pill ${ps.source === 'managed' ? 'ok' : 'ext'}`;
+  } else {
+    els.pbModeBadge.hidden = false;
+    els.pbModeBadge.textContent = `CFG:${cfgMode.toUpperCase()}`;
+    els.pbModeBadge.className = 'badge-pill';
+    els.pbSourceBadge.hidden = true;
+  }
+
+  els.btnPbToggle.disabled = Boolean(busy);
+  if (busy === 'starting') {
+    els.btnPbToggle.textContent = t('pb.starting');
+    els.btnPbToggle.className = 'btn-copy';
+  } else if (busy === 'stopping') {
+    els.btnPbToggle.textContent = t('pb.stopping');
+    els.btnPbToggle.className = 'btn-copy';
+  } else if (running) {
+    els.btnPbToggle.textContent = t('pb.stop');
+    els.btnPbToggle.className = 'btn-copy btn-danger';
+  } else {
+    els.btnPbToggle.textContent = t('pb.start');
+    els.btnPbToggle.className = 'btn-copy btn-primary';
+  }
+
+  els.btnPbTest.disabled = Boolean(busy);
+  els.btnPbTest.textContent = t(busy === 'testing' ? 'pb.testing' : 'pb.test');
+
+  const cliMutex = running && activeMode === 'cli';
+  els.btnPbOpenUi.disabled = !running || cliMutex || Boolean(busy);
+  if (cliMutex) {
+    els.btnPbOpenUi.title = t('pb.tipCliMutex');
+  } else if (!running) {
+    els.btnPbOpenUi.title = t('pb.tipStopped');
+  } else {
+    els.btnPbOpenUi.title = t('pb.tipOpenUi');
+  }
+  els.btnPbConfig.disabled = Boolean(busy);
+
+  if (ps.version) {
+    els.pbMetaVer.textContent = t('pb.metaVerFound', { ver: ps.version });
+    els.pbMetaVer.className = '';
+  } else if (hasBin) {
+    els.pbMetaVer.textContent = 'ProxyBridge';
+    els.pbMetaVer.className = '';
+  } else {
+    els.pbMetaVer.textContent = t('pb.metaVerMissing');
+    els.pbMetaVer.className = 'warn';
+  }
+
+  if (ext && ext.ok) {
+    els.pbMetaExt.textContent = t('pb.extActive');
+    els.pbMetaExt.className = 'strict-ok';
+  } else if (ext && ext.state) {
+    els.pbMetaExt.textContent = t('pb.extInactive', { state: ext.state });
+    els.pbMetaExt.className = 'warn';
+  } else {
+    els.pbMetaExt.textContent = t('pb.extUnknown');
+    els.pbMetaExt.className = '';
+  }
+
+  let cfgSummary = cfgMode === 'cli'
+    ? `Cfg: CLI (${pc.cliArgs || '--profile Default'})`
+    : `Cfg: GUI (${ps.guiBundlePath || ps.guiPath || pc.guiPath || 'auto'})`;
+  if (ps.configMismatch) {
+    cfgSummary += t('pb.cfgMismatch');
+    els.pbMetaCfg.className = 'warn';
+  } else {
+    els.pbMetaCfg.className = '';
+  }
+  els.pbMetaCfg.textContent = cfgSummary;
+  els.pbMetaTest.textContent = `Test: ${state.pbLastTest || '—'}`;
 }
 
 function renderTunnel() {
@@ -838,8 +1006,10 @@ function renderAdaptiveButtons() {
 }
 
 function repaint() {
+  renderUiPanels();
   renderTunnel();
   renderProxy();
+  renderProxyBridge();
   renderDeck();
   renderEnv();
   renderAdaptiveButtons();
@@ -918,10 +1088,11 @@ async function doProbe() {
   state.best = res.proxyBest;
   state.noProxy = res.noProxy || state.noProxy;
   if (res.mihomoStatus) state.mihomoStatus = res.mihomoStatus;
+  if (res.proxybridgeStatus) state.pbStatus = res.proxybridgeStatus;
   state.lockedReason = res.lockedReason || null;
   applyStatus(res, false);
   repaint();
-  if (state.best || state.proxyMode === 'external') {
+  if (state.uiPanels.tunnel && (state.best || state.proxyMode === 'external')) {
     doDiagnose();
   }
 }
@@ -1455,6 +1626,238 @@ els.proxyModeSeg.addEventListener('click', async e => {
   }
 });
 
+/* --- proxybridge engine, modal & modules menu ----------------------------- */
+
+function toggleModulesPopover(force) {
+  if (!els.modulesPopover || !els.btnModulesMenu) return;
+  const open = force !== undefined ? Boolean(force) : els.modulesPopover.hidden;
+  els.modulesPopover.hidden = !open;
+  els.btnModulesMenu.setAttribute('aria-expanded', String(open));
+}
+
+if (els.btnModulesMenu) {
+  els.btnModulesMenu.addEventListener('click', e => {
+    e.stopPropagation();
+    toggleModulesPopover();
+  });
+}
+
+document.addEventListener('click', e => {
+  if (els.modulesPopover && !els.modulesPopover.hidden && els.modulesWrap && !els.modulesWrap.contains(e.target)) {
+    toggleModulesPopover(false);
+  }
+});
+
+async function updateUiPanels(nextPanels) {
+  const wasTunnel = Boolean(state.uiPanels && state.uiPanels.tunnel);
+  const res = await window.launcher.setUiPanels(nextPanels);
+  state.uiPanels = (res && res.uiPanels) || nextPanels;
+  renderUiPanels();
+  if (!wasTunnel && state.uiPanels.tunnel && (state.best || state.proxyMode === 'external')) {
+    doDiagnose();
+  }
+}
+
+if (els.modulesPopover) {
+  els.modulesPopover.addEventListener('change', e => {
+    const inp = e.target.closest('input[data-panel]');
+    if (!inp) return;
+    updateUiPanels({ ...state.uiPanels, [inp.dataset.panel]: inp.checked });
+  });
+  els.modulesPopover.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-preset]');
+    if (!btn) return;
+    const p = btn.dataset.preset;
+    if (p === 'compact') updateUiPanels({ tunnel: false, envmap: false, console: true });
+    else if (p === 'full') updateUiPanels({ tunnel: true, envmap: true, console: true });
+    else updateUiPanels({ tunnel: false, envmap: false, console: false });
+  });
+}
+
+function syncPbModalMode(mode) {
+  state.pbModal.mode = mode === 'cli' ? 'cli' : 'gui';
+  if (els.pbModeSeg) {
+    els.pbModeSeg.querySelectorAll('button[data-pb-mode]').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.pbMode === state.pbModal.mode)));
+  }
+  if (els.pbCliArgsBox) {
+    els.pbCliArgsBox.classList.toggle('highlight', state.pbModal.mode === 'cli');
+  }
+}
+
+function refreshPbModalHints() {
+  const ps = state.pbStatus || {};
+  if (els.pbGuiHint) {
+    if (ps.guiDetected && (ps.guiBundlePath || ps.guiPath)) {
+      els.pbGuiHint.textContent = t('pbModal.guiAutoFound', { path: ps.guiBundlePath || ps.guiPath });
+      els.pbGuiHint.className = 'field-hint mono ok';
+    } else {
+      els.pbGuiHint.textContent = t('pbModal.guiNotFound');
+      els.pbGuiHint.className = 'field-hint mono';
+    }
+  }
+  if (els.pbCliHint) {
+    if (ps.cliDetected && ps.cliPath) {
+      els.pbCliHint.textContent = t('pbModal.cliAutoFound', { path: ps.cliPath });
+      els.pbCliHint.className = 'field-hint mono ok';
+    } else {
+      els.pbCliHint.textContent = t('pbModal.cliNotFound');
+      els.pbCliHint.className = 'field-hint mono';
+    }
+  }
+}
+
+function openPbModal() {
+  const pc = state.pbConfig || {};
+  state.pbModal.open = true;
+  if (els.pbModalErr) {
+    els.pbModalErr.hidden = true;
+    els.pbModalErr.textContent = '';
+  }
+  syncPbModalMode(pc.mode || 'gui');
+  els.pbGuiPath.value = pc.guiPath || '';
+  els.pbCliPath.value = pc.cliPath || '';
+  els.pbCliArgs.value = pc.cliArgs !== undefined ? pc.cliArgs : '--profile Default';
+  els.pbTestUrl.value = pc.testUrl || 'https://www.google.com/generate_204';
+  els.pbStopOnQuit.checked = Boolean(pc.stopOnQuit);
+
+  refreshPbModalHints();
+  els.pbModal.hidden = false;
+  els.pbGuiPath.focus();
+
+  window.launcher.pbStatus().then(latest => {
+    if (latest) {
+      state.pbStatus = latest;
+      if (state.pbModal.open) refreshPbModalHints();
+      renderProxyBridge();
+    }
+  }).catch(() => {});
+}
+
+function closePbModal() {
+  state.pbModal.open = false;
+  if (els.pbModal) els.pbModal.hidden = true;
+}
+
+if (els.pbModeSeg) {
+  els.pbModeSeg.addEventListener('click', e => {
+    const b = e.target.closest('button[data-pb-mode]');
+    if (b) syncPbModalMode(b.dataset.pbMode);
+  });
+}
+if (els.btnPickPbGui) {
+  els.btnPickPbGui.addEventListener('click', async () => {
+    const r = await window.launcher.pbPickPath({ target: 'gui' });
+    if (r && !r.canceled && r.path) {
+      els.pbGuiPath.value = r.bundlePath || r.path;
+    }
+  });
+}
+if (els.btnPickPbCli) {
+  els.btnPickPbCli.addEventListener('click', async () => {
+    const r = await window.launcher.pbPickPath({ target: 'cli' });
+    if (r && !r.canceled && r.path) {
+      els.pbCliPath.value = r.path;
+    }
+  });
+}
+if (els.btnPbModalSave) {
+  els.btnPbModalSave.addEventListener('click', async () => {
+    const mode = state.pbModal.mode === 'cli' ? 'cli' : 'gui';
+    const cliArgs = els.pbCliArgs.value.trim();
+    const testUrl = els.pbTestUrl.value.trim();
+    if (mode === 'cli' && !parseArgsString(cliArgs).length) {
+      els.pbModalErr.textContent = t('err.pbCliArgsEmpty');
+      els.pbModalErr.hidden = false;
+      return;
+    }
+    if (testUrl && !/^https?:\/\/.+/i.test(testUrl)) {
+      els.pbModalErr.textContent = t('err.pbInvalidTestUrl');
+      els.pbModalErr.hidden = false;
+      return;
+    }
+    const res = await window.launcher.pbSaveConfig({
+      mode,
+      guiPath: els.pbGuiPath.value.trim(),
+      cliPath: els.pbCliPath.value.trim(),
+      cliArgs,
+      testUrl,
+      stopOnQuit: els.pbStopOnQuit.checked,
+    });
+    if (!res || !res.ok) {
+      els.pbModalErr.textContent = t((res && res.errKey) || 'err.pbCliArgsEmpty');
+      els.pbModalErr.hidden = false;
+      return;
+    }
+    state.pbConfig = res.proxybridge || state.pbConfig;
+    state.pbLastTestOk = null;
+    if (res.status) state.pbStatus = res.status;
+    closePbModal();
+    renderProxyBridge();
+  });
+}
+if (els.btnPbModalClose) els.btnPbModalClose.addEventListener('click', closePbModal);
+if (els.btnPbModalCancel) els.btnPbModalCancel.addEventListener('click', closePbModal);
+if (els.pbModal) {
+  els.pbModal.addEventListener('click', e => {
+    if (e.target === els.pbModal) closePbModal();
+  });
+}
+
+async function handlePbToggle() {
+  if (state.pbBusy) return;
+  const running = Boolean(state.pbStatus && state.pbStatus.running);
+  if (running) {
+    state.pbBusy = 'stopping';
+    renderProxyBridge();
+    try {
+      const res = await window.launcher.pbStop();
+      if (res && res.status) state.pbStatus = res.status;
+      state.pbLastTestOk = null;
+    } finally {
+      state.pbBusy = null;
+      renderProxyBridge();
+    }
+    return;
+  }
+
+  state.pbBusy = 'starting';
+  renderProxyBridge();
+  try {
+    const res = await window.launcher.pbStart();
+    if (res && res.status) state.pbStatus = res.status;
+    if (res && res.ok) state.pbLastTestOk = null;
+  } finally {
+    state.pbBusy = null;
+    renderProxyBridge();
+  }
+}
+
+async function handlePbTest() {
+  if (state.pbBusy) return;
+  state.pbBusy = 'testing';
+  renderProxyBridge();
+  try {
+    const res = await window.launcher.pbTest();
+    if (res && res.status) state.pbStatus = res.status;
+    if (res && res.summary) state.pbLastTest = res.summary;
+    state.pbLastTestOk = res ? Boolean(res.ok) : false;
+  } finally {
+    state.pbBusy = null;
+    renderProxyBridge();
+  }
+}
+
+async function handlePbOpenUi() {
+  if (state.pbBusy) return;
+  await window.launcher.pbOpenUi();
+}
+
+if (els.btnPbToggle) els.btnPbToggle.addEventListener('click', handlePbToggle);
+if (els.btnPbTest) els.btnPbTest.addEventListener('click', handlePbTest);
+if (els.btnPbOpenUi) els.btnPbOpenUi.addEventListener('click', handlePbOpenUi);
+if (els.btnPbConfig) els.btnPbConfig.addEventListener('click', openPbModal);
+
 /* --- event listeners ------------------------------------------------------ */
 
 els.btnAddApp.addEventListener('click', () => openAppModal(null));
@@ -1474,21 +1877,17 @@ async function togglePreflight(e) {
   e.stopPropagation();
   const next = els.preflightToggle.getAttribute('aria-checked') !== 'true';
   els.preflightToggle.setAttribute('aria-checked', String(next));
-  if (els.preflightToggleMihomo) {
-    els.preflightToggleMihomo.setAttribute('aria-checked', String(next));
-  }
   await window.launcher.setPreflight(next);
 }
 
 els.preflightToggle.addEventListener('click', togglePreflight);
-if (els.preflightToggleMihomo) {
-  els.preflightToggleMihomo.addEventListener('click', togglePreflight);
-}
 
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
+    toggleModulesPopover(false);
     if (state.modal.open) closeAppModal();
     if (state.mihomoModal.open) closeMihomoModal();
+    if (state.pbModal.open) closePbModal();
   }
 });
 
@@ -1537,7 +1936,14 @@ document.querySelectorAll('.winctl button').forEach(b =>
   if (info.config && info.config.mihomo) {
     state.mihomoConfig = { ...state.mihomoConfig, ...info.config.mihomo };
   }
+  if (info.config && info.config.proxybridge) {
+    state.pbConfig = { ...state.pbConfig, ...info.config.proxybridge };
+  }
+  if (info.config && info.config.uiPanels) {
+    state.uiPanels = { ...state.uiPanels, ...info.config.uiPanels };
+  }
   state.mihomoStatus = info.mihomoStatus || null;
+  state.pbStatus = info.proxybridgeStatus || null;
   appName = info.name || appName;
 
   document.body.className = `platform-${info.platform} lang-${window.I18N.lang}`;
@@ -1549,7 +1955,6 @@ document.querySelectorAll('.winctl button').forEach(b =>
   if (info.config && info.config.proxyUrl) els.proxyInput.value = info.config.proxyUrl;
   const pfOn = !info.config || info.config.preflight !== false;
   els.preflightToggle.setAttribute('aria-checked', String(pfOn));
-  if (els.preflightToggleMihomo) els.preflightToggleMihomo.setAttribute('aria-checked', String(pfOn));
 
   repaint();
   pushLog('sys', 'log.ready');
