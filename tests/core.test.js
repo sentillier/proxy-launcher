@@ -1,8 +1,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const net = require('net');
 const os = require('os');
 const path = require('path');
+const tls = require('tls');
+const { execFileSync } = require('child_process');
 
 const Config = require('../src/core/config');
 const appResolve = require('../src/core/app-resolve');
@@ -10,6 +13,8 @@ const launch = require('../src/core/launch');
 const proxy = require('../src/core/proxy');
 const mihomo = require('../src/core/mihomo');
 const proxybridge = require('../src/core/proxybridge');
+const mobilebridge = require('../src/core/mobilebridge');
+const tailscale = require('../src/core/tailscale');
 
 test('Config CRUD, launched tracking, and JSON import/export', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-cfg-'));
@@ -323,7 +328,7 @@ test('Config proxybridge and uiPanels defaults, sanitization, and persistence', 
     assert.equal(cfg.data.proxybridge.cliArgs, '--profile Default');
     assert.equal(cfg.data.proxybridge.stopOnQuit, false);
     assert.equal(cfg.data.proxybridgeRuntime, null);
-    assert.deepEqual(cfg.data.uiPanels, { tunnel: false, envmap: false, console: true });
+    assert.deepEqual(cfg.data.uiPanels, { tunnel: false, envmap: false, console: true, mobilebridge: true, tailscale: true });
 
     cfg.setProxyBridge({
       mode: 'cli',
@@ -336,15 +341,15 @@ test('Config proxybridge and uiPanels defaults, sanitization, and persistence', 
     assert.equal(cfg.data.proxybridge.stopOnQuit, true);
     assert.equal(cfg.data.proxybridge.testUrl, 'https://www.google.com/generate_204');
 
-    cfg.setUiPanels({ tunnel: true, envmap: true, console: false });
-    assert.deepEqual(cfg.data.uiPanels, { tunnel: true, envmap: true, console: false });
+    cfg.setUiPanels({ tunnel: true, envmap: true, console: false, mobilebridge: false, tailscale: false });
+    assert.deepEqual(cfg.data.uiPanels, { tunnel: true, envmap: true, console: false, mobilebridge: false, tailscale: false });
 
     cfg.setProxyBridgeRuntime({ pid: 7788, mode: 'cli', at: 1000, bootAt: 500 });
     const reloaded = new Config(tmpDir);
     assert.equal(reloaded.data.proxybridge.mode, 'cli');
     assert.equal(reloaded.data.proxybridge.cliArgs, '--profile Work --verbose 2');
     assert.equal(reloaded.data.proxybridgeRuntime.pid, 7788);
-    assert.deepEqual(reloaded.data.uiPanels, { tunnel: true, envmap: true, console: false });
+    assert.deepEqual(reloaded.data.uiPanels, { tunnel: true, envmap: true, console: false, mobilebridge: false, tailscale: false });
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -509,6 +514,669 @@ test('proxybridge.js macOS defaults plist parsing and 4-layer runTest with proxy
     assert.equal(mismatchRes.steps[2].warn, true);
     assert.match(mismatchRes.steps[2].detail, /port mismatch: ProxyBridge :7890 != Mihomo :7891/);
   } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Config mobilebridge defaults, sanitization, and persistence', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-mb-cfg-'));
+  try {
+    const cfg = new Config(tmpDir);
+    assert.equal(cfg.data.mobilebridge.launchMode, 'serve');
+    assert.equal(cfg.data.mobilebridge.port, 58470);
+    assert.equal(cfg.data.mobilebridge.allowSleep, false);
+    assert.equal(cfg.data.mobilebridge.stopOnQuit, false);
+    assert.equal(cfg.data.mobilebridgeRuntime, null);
+    assert.equal(cfg.data.uiPanels.mobilebridge, true);
+
+    cfg.setMobileBridge({
+      launchMode: 'launchagent',
+      nodePath: ' /opt/homebrew/bin/node ',
+      port: 99999,
+      allowSleep: true,
+      stopOnQuit: true,
+    });
+    assert.equal(cfg.data.mobilebridge.launchMode, 'launchagent');
+    assert.equal(cfg.data.mobilebridge.nodePath, '/opt/homebrew/bin/node');
+    assert.equal(cfg.data.mobilebridge.port, 58470);
+    assert.equal(cfg.data.mobilebridge.allowSleep, true);
+    assert.equal(cfg.data.mobilebridge.stopOnQuit, true);
+
+    cfg.setMobileBridgeRuntime({ pid: 7051, launchMode: 'serve', port: 58470, at: 1000, bootAt: 500 });
+    const reloaded = new Config(tmpDir);
+    assert.equal(reloaded.data.mobilebridge.launchMode, 'launchagent');
+    assert.equal(reloaded.data.mobilebridgeRuntime.pid, 7051);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('mobilebridge.js helpers: node version, electron rejection, plist parsing, args, secret stripping, process matching', () => {
+  assert.equal(mobilebridge.parseNodeVersion('v25.9.0').ok, true);
+  assert.equal(mobilebridge.parseNodeVersion('v22.0.0').ok, true);
+  assert.equal(mobilebridge.parseNodeVersion('v20.11.1').ok, false);
+  assert.equal(mobilebridge.parseNodeVersion('bad').ok, false);
+
+  assert.equal(mobilebridge.isElectronExecutable('/Applications/Proxy Launcher.app/Contents/MacOS/Proxy Launcher'), true);
+  assert.equal(mobilebridge.isElectronExecutable('/proj/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron'), true);
+  assert.equal(mobilebridge.isElectronExecutable('/opt/homebrew/bin/node'), false);
+
+  const samplePlist = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>Label</key><string>dev.agmobile.bridge</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/Cellar/node/25.9.0_2/bin/node</string>
+    <string>/Users/test/.local/share/ag-mobile-bridge/bin/ag-mobile-bridge.mjs</string>
+    <string>serve</string>
+  </array>
+</dict></plist>`;
+  assert.equal(mobilebridge.parsePlistProgramNode(samplePlist), '/opt/homebrew/Cellar/node/25.9.0_2/bin/node');
+
+  assert.deepEqual(
+    mobilebridge.buildServeArgs('/tmp/ag-mobile-bridge.mjs', { port: 58470, allowSleep: false }),
+    ['/tmp/ag-mobile-bridge.mjs', 'serve', '--port', '58470'],
+  );
+  assert.deepEqual(
+    mobilebridge.buildServeArgs('/tmp/ag-mobile-bridge.mjs', { port: 58471, allowSleep: true }),
+    ['/tmp/ag-mobile-bridge.mjs', 'serve', '--port', '58471', '--allow-sleep'],
+  );
+
+  const env = mobilebridge.buildEnrichedEnv({
+    stateDir: '/tmp/mb-state',
+    baseEnv: { PATH: '/usr/bin:/bin', ELECTRON_RUN_AS_NODE: '1', AG_MOBILE_BRIDGE_CHILD: '1' },
+    homeDir: '/Users/dev',
+    platform: 'darwin',
+  });
+  assert.equal(env.AG_MOBILE_STATE_DIR, '/tmp/mb-state');
+  assert.equal(env.ELECTRON_RUN_AS_NODE, undefined);
+  assert.equal(env.AG_MOBILE_BRIDGE_CHILD, '0');
+  assert.ok(env.PATH.startsWith('/Users/dev/.local/bin:/opt/homebrew/bin:/usr/local/bin'));
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-mb-secret-'));
+  try {
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      port: 58475,
+      hostName: 'TestMac',
+      bearerToken: 'SUPER_SECRET_BEARER',
+      hmacSecret: 'SUPER_SECRET_HMAC',
+      pin6: '123456',
+    }));
+    const safeCfg = mobilebridge.readBridgeConfigSafe(tmpDir);
+    assert.equal(safeCfg.exists, true);
+    assert.equal(safeCfg.port, 58475);
+    assert.equal(safeCfg.hostName, 'TestMac');
+    assert.equal(safeCfg.bearerToken, undefined);
+    assert.equal(safeCfg.hmacSecret, undefined);
+    assert.equal(safeCfg.pin6, undefined);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  const procList = [
+    { pid: 7051, ppid: 1, comm: '/opt/homebrew/bin/node', name: 'node' },
+    { pid: 7052, ppid: 1, comm: '/opt/homebrew/bin/node', name: 'node' },
+    { pid: 7255, ppid: 7051, comm: '/opt/homebrew/bin/cloudflared', name: 'cloudflared' },
+    { pid: 7256, ppid: 7051, comm: '/usr/bin/caffeinate', name: 'caffeinate' },
+  ];
+  const argsMap = new Map([
+    [7051, '/opt/homebrew/bin/node /Users/dev/.local/share/ag-mobile-bridge/bin/ag-mobile-bridge.mjs serve --port 58470'],
+    [7052, '/opt/homebrew/bin/node /Users/dev/.local/share/ag-mobile-bridge/bin/ag-mobile-bridge.mjs doctor'],
+    [7255, '/opt/homebrew/bin/cloudflared tunnel --url http://127.0.0.1:58470'],
+    [7256, '/usr/bin/caffeinate -i -s -w 7051'],
+  ]);
+  const picked = mobilebridge.pickMobileBridgeProcesses(procList, argsMap, { port: 58470 });
+  assert.deepEqual(picked.daemonPids, [7051]);
+  assert.deepEqual(picked.cloudflaredPids, [7255]);
+  assert.deepEqual(picked.caffeinatePids, [7256]);
+  assert.equal(picked.daemonProcs[0].allowSleep, false);
+
+  assert.deepEqual(
+    mobilebridge.classifyBridgeState({ running: true, agentInstalled: true, runtimeRecord: null, daemonPid: 7051 }),
+    { state: 'ok', source: 'launchagent', launchType: 'launchagent' },
+  );
+  assert.deepEqual(
+    mobilebridge.classifyBridgeState({
+      running: true,
+      agentInstalled: false,
+      runtimeRecord: { pid: 7051, bootAt: Date.now() - os.uptime() * 1000 },
+      daemonPid: 7051,
+    }),
+    { state: 'ok', source: 'managed', launchType: 'serve' },
+  );
+  assert.deepEqual(
+    mobilebridge.classifyBridgeState({ running: false, agentInstalled: true, runtimeRecord: null, daemonPid: null }),
+    { state: 'fail', source: 'launchagent', launchType: 'launchagent' },
+  );
+  assert.deepEqual(
+    mobilebridge.classifyBridgeState({ running: false, agentInstalled: false, runtimeRecord: null, daemonPid: null }),
+    { state: 'idle', source: null, launchType: null },
+  );
+});
+
+test('mobilebridge manager: unified stop uninstalls LaunchAgent even in serve mode, doctor & skipHealth', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-mb-mgr-'));
+  try {
+    let agentExists = true;
+    let healthy = true;
+    const calls = [];
+
+    const mgr = mobilebridge.createManager(tmpDir, {
+      platform: 'darwin',
+      homeDir: tmpDir,
+      getAgentInfo: () => ({ supported: true, kind: 'launchagent', label: 'dev.agmobile.bridge', path: path.join(tmpDir, 'dev.agmobile.bridge.plist') }),
+      fileExists: () => agentExists,
+      detectNodeBinary: () => ({ found: true, ok: true, path: '/opt/homebrew/bin/node', version: 'v25.9.0', major: 25, source: 'detected', reason: null }),
+      detectEntryScript: () => ({ found: true, path: '/mock/ag-mobile-bridge.mjs', source: 'detected' }),
+      listProcesses: async () => (healthy
+        ? [{ pid: 7051, ppid: 1, comm: '/opt/homebrew/bin/node', name: 'node' }]
+        : []),
+      getProcessArgs: async () => (healthy
+        ? new Map([[7051, '/opt/homebrew/bin/node /mock/ag-mobile-bridge.mjs serve --port 58470']])
+        : new Map()),
+      probeHealth: async () => (healthy
+        ? { ok: true, service: 'ag-mobile-bridge', version: '0.3.0', hostName: 'Mac', port: 58470, lanUrl: 'http://192.168.1.5:58470', funnelUrl: 'https://demo.trycloudflare.com', tunnelVerified: true }
+        : null),
+      execFile: async (bin, args) => {
+        calls.push([bin, ...args]);
+        if (args.includes('uninstall-agent')) {
+          agentExists = false;
+          healthy = false;
+          return { ok: true, code: 0, stdout: 'LaunchAgent removed.', stderr: '' };
+        }
+        if (args.includes('install-agent')) {
+          agentExists = true;
+          healthy = true;
+          return { ok: true, code: 0, stdout: 'LaunchAgent installed.', stderr: '' };
+        }
+        if (args.includes('doctor')) {
+          return {
+            ok: true,
+            code: 0,
+            stdout: JSON.stringify({
+              ok: true,
+              platform: 'darwin',
+              daemonRunning: healthy,
+              launchAgentInstalled: agentExists,
+              port: 58470,
+              lanUrl: 'http://192.168.1.5:58470',
+              funnelUrl: 'https://demo.trycloudflare.com',
+              agyBin: '/Users/dev/.local/bin/agy',
+              agyExists: true,
+              proxyMode: 'direct',
+              sqliteReadonlyCount: 12,
+            }),
+            stderr: '',
+          };
+        }
+        return { ok: true, code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    // skipHealth skips probing when CH03 is hidden
+    const skipped = await mgr.getStatus({ launchMode: 'serve', port: 58470 }, null, null, { skipHealth: true });
+    assert.equal(skipped.skipped, true);
+
+    // Detects existing LaunchAgent while config is default `serve` (configMismatch = true)
+    const stBefore = await mgr.getStatus({ launchMode: 'serve', port: 58470 }, null);
+    assert.equal(stBefore.running, true);
+    assert.equal(stBefore.launchType, 'launchagent');
+    assert.equal(stBefore.configMismatch, true);
+
+    // Doctor parses report
+    const docRes = await mgr.runDoctor({ launchMode: 'serve', port: 58470 });
+    assert.equal(docRes.ok, true);
+    assert.equal(docRes.report.sqliteReadonlyCount, 12);
+
+    // sync stop (before-quit) must NEVER call uninstall-agent
+    const callsBeforeSync = calls.length;
+    await mgr.stop({ launchMode: 'serve', port: 58470 }, null, { sync: true });
+    assert.equal(calls.length, callsBeforeSync);
+    assert.equal(agentExists, true);
+
+    // Normal stop in serve mode still uninstalls existing LaunchAgent cleanly
+    const stopRes = await mgr.stop({ launchMode: 'serve', port: 58470 }, null);
+    assert.equal(stopRes.ok, true);
+    assert.equal(stopRes.uninstalledAgent, true);
+    assert.equal(agentExists, false);
+    assert.equal(healthy, false);
+    assert.ok(calls.some(c => c.includes('uninstall-agent')));
+
+    // Start in launchagent mode calls install-agent
+    const startAgentRes = await mgr.start({ launchMode: 'launchagent', port: 58470 }, null);
+    assert.equal(startAgentRes.ok, true);
+    assert.equal(startAgentRes.launchMode, 'launchagent');
+    assert.ok(calls.some(c => c.includes('install-agent')));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Config tailscale defaults, sanitization, and runtime persistence', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-ts-cfg-'));
+  try {
+    const cfg = new Config(tmpDir);
+    assert.equal(cfg.data.tailscale.mode, 'gui');
+    assert.equal(cfg.data.tailscale.autoServe, false);
+    assert.equal(cfg.data.tailscale.servePort, 58470);
+    assert.equal(cfg.data.tailscale.serveHttpsPort, 443);
+    assert.equal(cfg.data.tailscale.testPeer, '');
+    assert.equal(cfg.data.tailscale.stopOnQuit, false);
+    assert.equal(cfg.data.tailscaleRuntime, null);
+    assert.equal(cfg.data.uiPanels.tailscale, true);
+
+    cfg.setTailscale({
+      mode: 'cli',
+      cliArgs: ' --accept-routes ',
+      autoServe: true,
+      servePort: 99999,
+      serveHttpsPort: 8443,
+      testPeer: ' 18pm ',
+      stopOnQuit: true,
+    });
+    assert.equal(cfg.data.tailscale.mode, 'cli');
+    assert.equal(cfg.data.tailscale.cliArgs, '--accept-routes');
+    assert.equal(cfg.data.tailscale.autoServe, true);
+    assert.equal(cfg.data.tailscale.servePort, 58470);
+    assert.equal(cfg.data.tailscale.serveHttpsPort, 8443);
+    assert.equal(cfg.data.tailscale.testPeer, '18pm');
+    assert.equal(cfg.data.tailscale.stopOnQuit, true);
+
+    cfg.setTailscaleRuntime({ mode: 'cli', pid: null, managed: true, at: 1234, bootAt: 500 });
+    const reloaded = new Config(tmpDir);
+    assert.equal(reloaded.data.tailscale.mode, 'cli');
+    assert.equal(reloaded.data.tailscale.testPeer, '18pm');
+    assert.equal(reloaded.data.tailscaleRuntime.managed, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('tailscale.js pure parsers: status, serve, ping, gui process filtering, and args', () => {
+  assert.equal(tailscale.parseVersionOutput('1.104.7\n  tailscale commit: abc'), '1.104.7');
+
+  const rawStatus = [
+    'Warning: client version "1.98.2" != tailscaled server version "1.104.7"',
+    JSON.stringify({
+      Version: '1.104.7-tfb',
+      BackendState: 'Running',
+      TailscaleIPs: ['100.94.77.6', 'fd7a::1'],
+      Self: { DNSName: 'mba.tail1bc716.ts.net.', HostName: 'MBA', Relay: 'sfo' },
+      CertDomains: ['mba.tail1bc716.ts.net'],
+      Peer: {
+        iosPeer: {
+          ID: 'n1',
+          HostName: 'localhost',
+          DNSName: '18pm.tail1bc716.ts.net.',
+          TailscaleIPs: ['100.105.207.59'],
+          OS: 'iOS',
+          Online: true,
+          Active: false,
+        },
+        macPeer: {
+          ID: 'n2',
+          HostName: 'MacMini',
+          DNSName: 'macmini.tail1bc716.ts.net.',
+          TailscaleIPs: ['100.115.26.72'],
+          OS: 'macOS',
+          Online: true,
+          Active: true,
+        },
+      },
+    }),
+  ].join('\n');
+
+  const parsedSt = tailscale.parseStatusJson(rawStatus);
+  assert.equal(parsedSt.ok, true);
+  assert.equal(parsedSt.running, true);
+  assert.equal(parsedSt.ipv4, '100.94.77.6');
+  assert.equal(parsedSt.dnsName, 'mba.tail1bc716.ts.net');
+  assert.equal(parsedSt.httpsCertEnabled, true);
+  assert.equal(parsedSt.peers.length, 2);
+  // Active online peer sorts first, and iOS localhost uses DNSName short label 18pm
+  assert.equal(parsedSt.peers[0].name, 'macmini');
+  assert.equal(parsedSt.peers[1].name, '18pm');
+  assert.equal(tailscale.pickDefaultTestPeer(parsedSt.peers, ''), 'macmini');
+  assert.equal(tailscale.pickDefaultTestPeer(parsedSt.peers, '18pm'), '18pm');
+
+  const serveOn = tailscale.parseServeStatusJson(JSON.stringify({
+    Web: {
+      'mba.tail1bc716.ts.net:443': {
+        Handlers: { '/': { Proxy: 'http://127.0.0.1:58470' } },
+      },
+    },
+  }), 58470, 443);
+  assert.equal(serveOn.active, true);
+  assert.equal(serveOn.url, 'https://mba.tail1bc716.ts.net');
+  assert.equal(tailscale.parseServeStatusJson('{}', 58470, 443).active, false);
+
+  const relayPing = tailscale.parsePingOutput(
+    'pong from macmini (100.115.26.72) via DERP(sfo) in 379ms\n2026/12/02 direct connection not established',
+  );
+  assert.equal(relayPing.ok, true);
+  assert.equal(relayPing.kind, 'relay');
+  assert.equal(relayPing.relay, 'sfo');
+  assert.equal(relayPing.rttMs, 379);
+
+  const directPing = tailscale.parsePingOutput(
+    'pong from 18pm (100.105.207.59) via DERP(sfo) in 220ms\npong from 18pm (100.105.207.59) via 192.168.1.20:41641 in 12.4ms',
+  );
+  assert.equal(directPing.ok, true);
+  assert.equal(directPing.kind, 'direct');
+  assert.equal(directPing.rttMs, 12.4);
+
+  const procs = [
+    { pid: 754, ppid: 1, comm: '/Applications/Tailscale.app/Contents/PlugIns/IPN-Widgets.appex/Contents/MacOS/IPN-Widgets', name: 'IPN-Widgets' },
+    { pid: 2921, ppid: 1, comm: '/Library/SystemExtensions/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension', name: 'io.tailscale.ipn.macsys.network-extension' },
+    { pid: 2918, ppid: 1, comm: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', name: 'Tailscale' },
+  ];
+  const guiPicked = tailscale.pickTailscaleGuiProcesses(procs, {
+    guiPath: '/Applications/Tailscale.app/Contents/MacOS/Tailscale',
+    platform: 'darwin',
+  });
+  assert.deepEqual(guiPicked.map(p => p.pid), [2918]);
+  assert.deepEqual(tailscale.buildUpArgs('--accept-routes --ssh'), ['up', '--accept-routes', '--ssh']);
+  assert.deepEqual(tailscale.buildUpArgs('up --accept-routes'), ['up', '--accept-routes']);
+});
+
+test('tailscale manager: skipProbe, GUI/CLI start & stop, targeted serve toggle, openUi & 3-layer test', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-ts-mgr-'));
+  try {
+    let guiRunning = false;
+    let backendRunning = false;
+    let serveActive = false;
+    const calls = [];
+    const openedUrls = [];
+
+    const mgr = tailscale.createManager(tmpDir, {
+      platform: 'darwin',
+      homeDir: tmpDir,
+      detectGuiBinary: () => ({ found: true, path: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', bundlePath: '/Applications/Tailscale.app', source: 'detected' }),
+      detectCliBinary: () => ({ found: true, path: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', source: 'detected' }),
+      listProcesses: async () => (guiRunning
+        ? [{ pid: 2918, ppid: 1, comm: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', name: 'Tailscale' }]
+        : []),
+      spawn: (bin, args) => {
+        calls.push(['spawn', bin, ...args]);
+        if (args.includes('/Applications/Tailscale.app')) {
+          guiRunning = true;
+        }
+        return { pid: 2918, unref() {} };
+      },
+      openExternal: async (u) => { openedUrls.push(u); },
+      execFile: async (bin, args) => {
+        calls.push([bin, ...args]);
+        if (bin === 'osascript') {
+          guiRunning = false;
+          return { ok: true, code: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'status' && args.includes('--json')) {
+          return {
+            ok: true,
+            code: 0,
+            stdout: JSON.stringify({
+              Version: '1.104.7',
+              BackendState: backendRunning ? 'Running' : 'Stopped',
+              TailscaleIPs: backendRunning ? ['100.94.77.6'] : [],
+              Self: { DNSName: 'mba.tail1bc716.ts.net.', HostName: 'MBA', Relay: 'sfo' },
+              CertDomains: ['mba.tail1bc716.ts.net'],
+              Peer: {
+                p1: {
+                  ID: 'n1',
+                  HostName: 'localhost',
+                  DNSName: '18pm.tail1bc716.ts.net.',
+                  TailscaleIPs: ['100.105.207.59'],
+                  OS: 'iOS',
+                  Online: true,
+                  Active: true,
+                },
+              },
+            }),
+            stderr: '',
+          };
+        }
+        if (args[0] === 'serve' && args[1] === 'status') {
+          return {
+            ok: true,
+            code: 0,
+            stdout: serveActive
+              ? JSON.stringify({ Web: { 'mba.tail1bc716.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:58470' } } } } })
+              : '{}',
+            stderr: '',
+          };
+        }
+        if (args[0] === 'serve' && args.includes('--bg')) {
+          serveActive = true;
+          return { ok: true, code: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'serve' && args.includes('off')) {
+          serveActive = false;
+          return { ok: true, code: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'up') {
+          backendRunning = true;
+          return { ok: true, code: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'down') {
+          backendRunning = false;
+          return { ok: true, code: 0, stdout: '', stderr: '' };
+        }
+        if (args[0] === 'ping') {
+          return {
+            ok: true,
+            code: 0,
+            stdout: 'pong from 18pm (100.105.207.59) via DERP(sfo) in 215ms\n',
+            stderr: '',
+          };
+        }
+        return { ok: true, code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    // skipProbe skips CLI calls when CH04 is hidden
+    const skipped = await mgr.getStatus({ mode: 'gui' }, null, null, { skipProbe: true });
+    assert.equal(skipped.skipped, true);
+    assert.equal(calls.length, 0);
+
+    // GUI start launches App, runs `up`, and ensures `serve --bg` when autoServe is true
+    const startGuiRes = await mgr.start({ mode: 'gui', autoServe: true, servePort: 58470, serveHttpsPort: 443 }, null);
+    assert.equal(startGuiRes.ok, true);
+    assert.equal(startGuiRes.mode, 'gui');
+    assert.equal(startGuiRes.serveApplied, true);
+    assert.equal(guiRunning, true);
+    assert.equal(backendRunning, true);
+    assert.equal(serveActive, true);
+
+    // Targeted serve disable uses `--https=443 off`, never `reset`
+    const svOff = await mgr.toggleServe({ servePort: 58470, serveHttpsPort: 443 }, { enable: false });
+    assert.equal(svOff.ok, true);
+    assert.equal(svOff.serve.active, false);
+    assert.ok(calls.some(c => c.includes('--https=443') && c.includes('off')));
+    assert.ok(!calls.some(c => c.includes('reset')));
+
+    // 3-layer test runs ping against online peer 18pm
+    const testRes = await mgr.runTest({ mode: 'gui', servePort: 58470, serveHttpsPort: 443, testPeer: '' }, null);
+    assert.equal(testRes.ok, true);
+    assert.equal(testRes.steps.length, 3);
+    assert.equal(testRes.summary, '18pm relay(sfo) 215ms');
+
+    // Open UI succeeds in GUI mode and is blocked in CLI mode
+    const uiRes = await mgr.openUi({ mode: 'gui' });
+    assert.equal(uiRes.ok, true);
+    assert.deepEqual(openedUrls, [tailscale.ADMIN_CONSOLE_URL]);
+    const cliUiRes = await mgr.openUi({ mode: 'cli' });
+    assert.equal(cliUiRes.ok, false);
+    assert.equal(cliUiRes.errKey, 'err.tsCliModeNoUi');
+
+    // GUI stop runs down and quits Tailscale.app
+    const stopGuiRes = await mgr.stop({ mode: 'gui' }, { mode: 'gui', pid: 2918, managed: true });
+    assert.equal(stopGuiRes.ok, true);
+    assert.equal(backendRunning, false);
+    assert.equal(guiRunning, false);
+
+    // CLI start runs `up --accept-routes`, CLI stop runs `down` without spawning/quitting GUI
+    const callsBeforeCli = calls.length;
+    const startCliRes = await mgr.start({ mode: 'cli', cliArgs: '--accept-routes', autoServe: false }, null);
+    assert.equal(startCliRes.ok, true);
+    assert.equal(startCliRes.mode, 'cli');
+    assert.equal(guiRunning, false);
+    assert.ok(calls.slice(callsBeforeCli).some(c => c.includes('up') && c.includes('--accept-routes')));
+
+    const stopCliRes = await mgr.stop({ mode: 'cli' }, { mode: 'cli', pid: null, managed: true });
+    assert.equal(stopCliRes.ok, true);
+    assert.equal(backendRunning, false);
+    assert.ok(!calls.slice(callsBeforeCli).some(c => c[0] === 'osascript'));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('proxy.pingTargets measures end-to-end TLS handshake RTT across HTTP, SOCKS5, and direct modes', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-tls-ping-'));
+  const keyPath = path.join(tmpDir, 'key.pem');
+  const certPath = path.join(tmpDir, 'cert.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+    '-nodes', '-subj', '/CN=localhost', '-days', '1',
+    '-keyout', keyPath, '-out', certPath,
+  ], { stdio: 'ignore' });
+
+  const key = fs.readFileSync(keyPath);
+  const cert = fs.readFileSync(certPath);
+  const sockets = new Set();
+  const track = sock => {
+    sockets.add(sock);
+    sock.on('close', () => sockets.delete(sock));
+    sock.on('error', () => {});
+  };
+
+  const tlsServer = tls.createServer({ key, cert }, sock => {
+    track(sock);
+  });
+  await new Promise(resolve => tlsServer.listen(0, '127.0.0.1', resolve));
+  const tlsPort = tlsServer.address().port;
+
+  // Optimistic HTTP proxy: immediately answers CONNECT 200, then delays upstream connect ~80ms
+  // (or drops connection for dead.example to simulate unreachable upstream node)
+  const httpProxy = net.createServer(client => {
+    track(client);
+    let buf = Buffer.alloc(0);
+    const onData = chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      const idx = buf.indexOf('\r\n\r\n');
+      if (idx === -1) return;
+      client.pause();
+      client.off('data', onData);
+      const reqLine = buf.subarray(0, idx).toString('latin1').split('\r\n')[0] || '';
+      const targetHost = (reqLine.match(/^CONNECT\s+([^:\s]+):/i) || [])[1] || '';
+      const extra = buf.subarray(idx + 4);
+      client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      if (targetHost === 'dead.example') {
+        client.destroy();
+        return;
+      }
+      setTimeout(() => {
+        if (client.destroyed) return;
+        const upstream = net.connect({ host: '127.0.0.1', port: tlsPort }, () => {
+          if (extra.length) upstream.write(extra);
+          client.pipe(upstream);
+          upstream.pipe(client);
+        });
+        track(upstream);
+      }, 80);
+    };
+    client.on('data', onData);
+  });
+  await new Promise(resolve => httpProxy.listen(0, '127.0.0.1', resolve));
+  const httpPort = httpProxy.address().port;
+
+  // Optimistic SOCKS5 proxy: replies 05 00 00 immediately, then delays upstream connect ~80ms
+  const socksProxy = net.createServer(client => {
+    track(client);
+    let phase = 0;
+    let buf = Buffer.alloc(0);
+    const onData = chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      if (phase === 0) {
+        if (buf.length < 3) return;
+        phase = 1;
+        buf = buf.subarray(3);
+        client.write(Buffer.from([0x05, 0x00]));
+      }
+      if (phase === 1) {
+        if (buf.length < 5) return;
+        const atyp = buf[3];
+        const len = atyp === 0x01 ? 10 : atyp === 0x04 ? 22 : atyp === 0x03 ? 7 + buf[4] : 4;
+        if (buf.length < len) return;
+        phase = 2;
+        const extra = buf.subarray(len);
+        client.pause();
+        client.off('data', onData);
+        client.write(Buffer.from([0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0]));
+        setTimeout(() => {
+          if (client.destroyed) return;
+          const upstream = net.connect({ host: '127.0.0.1', port: tlsPort }, () => {
+            if (extra.length) upstream.write(extra);
+            client.pipe(upstream);
+            upstream.pipe(client);
+          });
+          track(upstream);
+        }, 80);
+      }
+    };
+    client.on('data', onData);
+  });
+  await new Promise(resolve => socksProxy.listen(0, '127.0.0.1', resolve));
+  const socksPort = socksProxy.address().port;
+
+  try {
+    const httpResults = await proxy.pingTargets(
+      { host: '127.0.0.1', port: httpPort, kind: 'http' },
+      3000,
+      {
+        targets: [
+          { host: 'localhost', port: tlsPort, id: 'host', label: 'Localhost' },
+          { host: '127.0.0.1', port: tlsPort, id: 'ip', label: 'IP Literal' },
+          { host: 'dead.example', port: tlsPort, id: 'dead', label: 'Dead Upstream' },
+        ],
+        tlsOptions: { ca: cert, checkServerIdentity: () => undefined },
+      },
+    );
+    const byId = Object.fromEntries(httpResults.map(r => [r.id, r]));
+    assert.equal(byId.host.ok, true);
+    assert.ok(byId.host.rtt >= 60, `expected TLS rtt >= 60ms, got ${byId.host.rtt}ms`);
+    assert.equal(byId.ip.ok, true);
+    assert.ok(byId.ip.rtt >= 60, `expected IP TLS rtt >= 60ms, got ${byId.ip.rtt}ms`);
+    assert.equal(byId.dead.ok, false);
+
+    const socksResults = await proxy.pingTargets(
+      { host: '127.0.0.1', port: socksPort, kind: 'socks5' },
+      3000,
+      {
+        targets: [{ host: 'localhost', port: tlsPort, id: 'socks', label: 'SOCKS5' }],
+        tlsOptions: { ca: cert },
+      },
+    );
+    assert.equal(socksResults[0].ok, true);
+    assert.ok(socksResults[0].rtt >= 60, `expected SOCKS5 TLS rtt >= 60ms, got ${socksResults[0].rtt}ms`);
+
+    const directResults = await proxy.pingTargets(
+      null,
+      3000,
+      {
+        targets: [{ host: '127.0.0.1', port: tlsPort, id: 'direct', label: 'Direct IP' }],
+        tlsOptions: { ca: cert, checkServerIdentity: () => undefined },
+      },
+    );
+    assert.equal(directResults[0].ok, true);
+    assert.equal(typeof directResults[0].rtt, 'number');
+  } finally {
+    for (const s of sockets) s.destroy();
+    await Promise.all([
+      new Promise(r => tlsServer.close(r)),
+      new Promise(r => httpProxy.close(r)),
+      new Promise(r => socksProxy.close(r)),
+    ]);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

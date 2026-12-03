@@ -8,11 +8,15 @@ const proxy = require('./core/proxy');
 const launch = require('./core/launch');
 const mihomo = require('./core/mihomo');
 const proxybridge = require('./core/proxybridge');
+const mobilebridge = require('./core/mobilebridge');
+const tailscale = require('./core/tailscale');
 
 let win = null;
 let cfg = null;
 let mihomoMgr = null;
 let pbMgr = null;
+let mbMgr = null;
+let tsMgr = null;
 let lastBestProxy = null;
 let proxyScanInFlight = null;
 let lastProxyScanAt = 0;
@@ -82,14 +86,24 @@ function processStatus() {
           };
         }
       }
-      const [mihomoStatus, proxybridgeStatus] = await Promise.all([
+      const mbVisible = !cfg.data.uiPanels || cfg.data.uiPanels.mobilebridge !== false;
+      const tsVisible = !cfg.data.uiPanels || cfg.data.uiPanels.tailscale !== false;
+      const [mihomoStatus, proxybridgeStatus, mobilebridgeStatus, tailscaleStatus] = await Promise.all([
         mihomoMgr ? mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list) : null,
         pbMgr ? pbMgr.getStatus(cfg.data.proxybridge, cfg.data.proxybridgeRuntime, list) : null,
+        mbMgr ? mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { skipHealth: !mbVisible }) : null,
+        tsMgr ? tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list, { skipProbe: !tsVisible }) : null,
       ]);
       if (proxybridgeStatus && !proxybridgeStatus.running && cfg.data.proxybridgeRuntime) {
         cfg.setProxyBridgeRuntime(null);
       }
-      return { byAppId, mihomoStatus, proxybridgeStatus };
+      if (mobilebridgeStatus && !mobilebridgeStatus.skipped && !mobilebridgeStatus.running && cfg.data.mobilebridgeRuntime) {
+        cfg.setMobileBridgeRuntime(null);
+      }
+      if (tailscaleStatus && !tailscaleStatus.skipped && !tailscaleStatus.running && !tailscaleStatus.guiRunning && cfg.data.tailscaleRuntime) {
+        cfg.setTailscaleRuntime(null);
+      }
+      return { byAppId, mihomoStatus, proxybridgeStatus, mobilebridgeStatus, tailscaleStatus };
     })().finally(() => { statusInFlight = null; });
   }
   return statusInFlight;
@@ -207,9 +221,13 @@ function createWindow() {
 
 ipcMain.handle('boot', async () => {
   const list = await launch.listProcesses();
-  const [mihomoStatus, proxybridgeStatus] = await Promise.all([
+  const mbVisible = !cfg.data.uiPanels || cfg.data.uiPanels.mobilebridge !== false;
+  const tsVisible = !cfg.data.uiPanels || cfg.data.uiPanels.tailscale !== false;
+  const [mihomoStatus, proxybridgeStatus, mobilebridgeStatus, tailscaleStatus] = await Promise.all([
     mihomoMgr ? mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list) : null,
     pbMgr ? pbMgr.getStatus(cfg.data.proxybridge, cfg.data.proxybridgeRuntime, list, { includeExt: true, includeVersion: true }) : null,
+    mbMgr ? mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { skipHealth: !mbVisible, forceDetect: true }) : null,
+    tsMgr ? tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list, { skipProbe: !tsVisible }) : null,
   ]);
   if (mihomoStatus && mihomoStatus.running && mihomoStatus.pid && (!cfg.data.mihomoRuntime || cfg.data.mihomoRuntime.pid !== mihomoStatus.pid)) {
     cfg.setMihomoRuntime({
@@ -225,6 +243,12 @@ ipcMain.handle('boot', async () => {
   if (proxybridgeStatus && !proxybridgeStatus.running && cfg.data.proxybridgeRuntime) {
     cfg.setProxyBridgeRuntime(null);
   }
+  if (mobilebridgeStatus && !mobilebridgeStatus.skipped && !mobilebridgeStatus.running && cfg.data.mobilebridgeRuntime) {
+    cfg.setMobileBridgeRuntime(null);
+  }
+  if (tailscaleStatus && !tailscaleStatus.skipped && !tailscaleStatus.running && !tailscaleStatus.guiRunning && cfg.data.tailscaleRuntime) {
+    cfg.setTailscaleRuntime(null);
+  }
   return {
     platform: process.platform,
     appVersion: app.getVersion(),
@@ -234,6 +258,8 @@ ipcMain.handle('boot', async () => {
     templates: appResolve.TEMPLATE_META,
     mihomoStatus,
     proxybridgeStatus,
+    mobilebridgeStatus,
+    tailscaleStatus,
     state: win ? winState() : { maximized: false, fullscreen: false, minimized: false, visible: true },
   };
 });
@@ -294,6 +320,8 @@ ipcMain.handle('probe', async () => {
   const statusRes = await processStatus();
   out.byAppId = statusRes.byAppId;
   out.proxybridgeStatus = statusRes.proxybridgeStatus;
+  out.mobilebridgeStatus = statusRes.mobilebridgeStatus;
+  out.tailscaleStatus = statusRes.tailscaleStatus;
 
   const active = cfg.data.apps.find(a => a.id === cfg.data.activeAppId) || cfg.data.apps[0];
   if (active && active.kind === 'desktop') {
@@ -703,6 +731,8 @@ ipcMain.handle('set-preflight', (e, on) => {
 ipcMain.handle('set-ui-panels', (e, payload) => {
   const uiPanels = cfg.setUiPanels(payload);
   log('sys', 'log.uiPanelsUpdated', {
+    mobilebridge: uiPanels.mobilebridge ? 'on' : 'off',
+    tailscale: uiPanels.tailscale ? 'on' : 'off',
     tunnel: uiPanels.tunnel ? 'on' : 'off',
     envmap: uiPanels.envmap ? 'on' : 'off',
     console: uiPanels.console ? 'on' : 'off',
@@ -1058,6 +1088,317 @@ ipcMain.handle('proxybridge:pick-path', async (e, { target = 'gui' } = {}) => {
   return { canceled: false, path: picked, bundlePath: null };
 });
 
+ipcMain.handle('mobilebridge:status', async () => {
+  const list = await launch.listProcesses();
+  return mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+});
+
+ipcMain.handle('mobilebridge:save-config', async (e, payload) => {
+  const nextNode = payload && typeof payload.nodePath === 'string' ? payload.nodePath.trim() : '';
+  if (nextNode && mobilebridge.isElectronExecutable(nextNode)) {
+    return { ok: false, errKey: 'err.mbNodeElectron' };
+  }
+  const rawPort = payload && payload.port !== undefined && payload.port !== '' ? Number(payload.port) : 58470;
+  if (!Number.isInteger(rawPort) || rawPort < 1024 || rawPort > 65535) {
+    return { ok: false, errKey: 'err.mbInvalidPort' };
+  }
+  const saved = cfg.setMobileBridge({ ...payload, port: rawPort });
+  mbMgr.clearCache();
+  const list = await launch.listProcesses();
+  const status = await mbMgr.getStatus(saved, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+  log('ok', 'log.mbConfigSaved', {
+    mode: saved.launchMode === 'launchagent' ? 'LaunchAgent' : 'serve',
+    port: saved.port,
+  });
+  return { ok: true, mobilebridge: saved, status };
+});
+
+ipcMain.handle('mobilebridge:start', async () => {
+  const mbCfg = cfg.data.mobilebridge;
+  log('sys', 'log.mbStarting', {
+    mode: mbCfg.launchMode === 'launchagent' ? 'LaunchAgent' : 'serve',
+    port: mbCfg.port,
+  });
+  const res = await mbMgr.start(mbCfg, cfg.data.mobilebridgeRuntime);
+  if (!res.ok) {
+    log('err', 'log.mbStartFail', { reason: res.reason || res.errKey });
+    const list = await launch.listProcesses();
+    const status = await mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+    return { ...res, status };
+  }
+  if (res.launchMode === 'serve' && !res.alreadyRunning && res.pid) {
+    cfg.setMobileBridgeRuntime({
+      pid: res.pid,
+      launchMode: 'serve',
+      port: res.port || mbCfg.port,
+      at: res.at || Date.now(),
+      bootAt: res.bootAt || bootTime(),
+    });
+  } else if (res.launchMode === 'launchagent') {
+    cfg.setMobileBridgeRuntime(null);
+  }
+  const list = await launch.listProcesses();
+  const status = await mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+  log('ok', 'log.mbStarted', {
+    mode: (status.launchType || res.launchMode || mbCfg.launchMode) === 'launchagent' ? 'LaunchAgent' : 'serve',
+    pid: status.pid || res.pid || '—',
+    port: status.port || mbCfg.port,
+  });
+  return { ok: true, status };
+});
+
+ipcMain.handle('mobilebridge:stop', async () => {
+  const res = await mbMgr.stop(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime);
+  cfg.setMobileBridgeRuntime(null);
+  const list = await launch.listProcesses();
+  const status = await mbMgr.getStatus(cfg.data.mobilebridge, null, list, { forceDetect: true });
+  log('warn', res.uninstalledAgent ? 'log.mbStoppedAgent' : 'log.mbStopped', {
+    pid: res.stoppedPid || '—',
+  });
+  return { ok: true, status };
+});
+
+ipcMain.handle('mobilebridge:restart', async () => {
+  const mbCfg = cfg.data.mobilebridge;
+  log('sys', 'log.mbRestarting', {
+    mode: mbCfg.launchMode === 'launchagent' ? 'LaunchAgent' : 'serve',
+    port: mbCfg.port,
+  });
+  const res = await mbMgr.restart(mbCfg, cfg.data.mobilebridgeRuntime);
+  if (!res.ok) {
+    log('err', 'log.mbStartFail', { reason: res.reason || res.errKey });
+    const list = await launch.listProcesses();
+    const status = await mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+    return { ...res, status };
+  }
+  if (res.launchMode === 'serve' && res.pid) {
+    cfg.setMobileBridgeRuntime({
+      pid: res.pid,
+      launchMode: 'serve',
+      port: res.port || mbCfg.port,
+      at: res.at || Date.now(),
+      bootAt: res.bootAt || bootTime(),
+    });
+  } else if (res.launchMode === 'launchagent') {
+    cfg.setMobileBridgeRuntime(null);
+  }
+  const list = await launch.listProcesses();
+  const status = await mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+  log('ok', 'log.mbStarted', {
+    mode: (status.launchType || res.launchMode || mbCfg.launchMode) === 'launchagent' ? 'LaunchAgent' : 'serve',
+    pid: status.pid || res.pid || '—',
+    port: status.port || mbCfg.port,
+  });
+  return { ok: true, status };
+});
+
+ipcMain.handle('mobilebridge:doctor', async () => {
+  log('sys', 'log.mbDoctorStart');
+  const res = await mbMgr.runDoctor(cfg.data.mobilebridge);
+  const list = await launch.listProcesses();
+  const status = await mbMgr.getStatus(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, list, { forceDetect: true });
+  if (!res.ok) {
+    log('err', 'log.mbDoctorFail', { reason: res.reason || res.errKey });
+    return { ...res, status };
+  }
+  const r = res.report;
+  log(r.daemonRunning ? 'ok' : 'warn', 'log.mbDoctorDaemon', {
+    daemon: r.daemonRunning ? 'ONLINE' : 'STOPPED',
+    agent: r.launchAgentInstalled ? 'installed' : 'none',
+    port: r.port,
+  });
+  log(r.funnelUrl ? 'ok' : 'warn', 'log.mbDoctorNetwork', {
+    lan: r.lanUrl || '—',
+    tunnel: r.funnelUrl || 'none',
+  });
+  log(r.agyExists ? 'ok' : 'warn', 'log.mbDoctorAgy', {
+    agy: r.agyExists ? r.agyBin : 'missing',
+    proxy: r.proxyMode || 'direct',
+    sessions: r.sqliteReadonlyCount,
+  });
+  return { ok: true, report: r, status, elapsedMs: res.elapsedMs };
+});
+
+ipcMain.handle('mobilebridge:pick-path', async (e, { target = 'script' } = {}) => {
+  const isWin = process.platform === 'win32';
+  if (target === 'stateDir') {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Select AG Mobile Bridge State Directory',
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (r.canceled || !r.filePaths[0]) return { canceled: true };
+    return { canceled: false, path: r.filePaths[0] };
+  }
+
+  const isNode = target === 'node';
+  const filters = isNode
+    ? (isWin ? [{ name: 'Node executable', extensions: ['exe'] }, { name: 'All files', extensions: ['*'] }] : [{ name: 'All files', extensions: ['*'] }])
+    : [{ name: 'JavaScript Module', extensions: ['mjs', 'js'] }, { name: 'All files', extensions: ['*'] }];
+
+  const r = await dialog.showOpenDialog(win, {
+    title: isNode ? 'Select Node.js (>= 22) Executable' : 'Select ag-mobile-bridge.mjs Script',
+    properties: ['openFile'],
+    filters,
+  });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  const picked = r.filePaths[0];
+  if (isNode && mobilebridge.isElectronExecutable(picked)) {
+    return { canceled: false, rejectedElectron: true, path: picked };
+  }
+  return { canceled: false, rejectedElectron: false, path: picked };
+});
+
+ipcMain.handle('tailscale:status', async () => {
+  const list = await launch.listProcesses();
+  return tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list);
+});
+
+ipcMain.handle('tailscale:save-config', async (e, payload) => {
+  const rawPort = payload && payload.servePort !== undefined && payload.servePort !== '' ? Number(payload.servePort) : 58470;
+  if (!Number.isInteger(rawPort) || rawPort < 1024 || rawPort > 65535) {
+    return { ok: false, errKey: 'err.tsInvalidServePort' };
+  }
+  const rawHttpsPort = payload && payload.serveHttpsPort !== undefined && payload.serveHttpsPort !== '' ? Number(payload.serveHttpsPort) : 443;
+  if (!Number.isInteger(rawHttpsPort) || rawHttpsPort < 1 || rawHttpsPort > 65535) {
+    return { ok: false, errKey: 'err.tsInvalidHttpsPort' };
+  }
+  const saved = cfg.setTailscale({ ...payload, servePort: rawPort, serveHttpsPort: rawHttpsPort });
+  tsMgr.clearCache();
+  const list = await launch.listProcesses();
+  const status = await tsMgr.getStatus(saved, cfg.data.tailscaleRuntime, list);
+  log('ok', 'log.tsConfigSaved', {
+    mode: saved.mode.toUpperCase(),
+    servePort: saved.servePort,
+    peer: saved.testPeer || 'auto',
+  });
+  return { ok: true, tailscale: saved, status };
+});
+
+ipcMain.handle('tailscale:start', async () => {
+  const tsCfg = cfg.data.tailscale;
+  log('sys', 'log.tsStarting', { mode: tsCfg.mode.toUpperCase() });
+  const res = await tsMgr.start(tsCfg, cfg.data.tailscaleRuntime);
+  if (!res.ok) {
+    if (res.errKey === 'err.tsNeedsLogin') {
+      log('warn', 'log.tsNeedsLogin', { url: res.authUrl || tailscale.ADMIN_CONSOLE_URL });
+    } else {
+      log('err', 'log.tsStartFail', { reason: res.reason || res.errKey });
+    }
+    const list = await launch.listProcesses();
+    const status = await tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list);
+    return { ...res, status };
+  }
+  cfg.setTailscaleRuntime({
+    mode: res.mode || tsCfg.mode,
+    pid: res.pid || null,
+    managed: true,
+    at: res.at || Date.now(),
+    bootAt: res.bootAt || bootTime(),
+  });
+  const list = await launch.listProcesses();
+  const status = await tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list);
+  log('ok', 'log.tsStarted', {
+    mode: (status.mode || res.mode || tsCfg.mode).toUpperCase(),
+    ip: status.ipv4 || '—',
+    dns: status.dnsName || '—',
+  });
+  if (res.serveWarning) {
+    log('warn', 'log.tsServeWarn', { reason: res.serveWarning });
+  } else if (res.serveApplied) {
+    log('ok', 'log.tsServeEnabled', {
+      url: (status.serve && status.serve.url) || `:${tsCfg.serveHttpsPort}`,
+      port: tsCfg.servePort,
+    });
+  }
+  return { ok: true, status };
+});
+
+ipcMain.handle('tailscale:stop', async () => {
+  const res = await tsMgr.stop(cfg.data.tailscale, cfg.data.tailscaleRuntime);
+  cfg.setTailscaleRuntime(null);
+  const list = await launch.listProcesses();
+  const status = await tsMgr.getStatus(cfg.data.tailscale, null, list);
+  log('warn', 'log.tsStopped', {
+    mode: (res.stoppedMode || cfg.data.tailscale.mode).toUpperCase(),
+    pid: res.stoppedPid || '—',
+  });
+  return { ok: true, status };
+});
+
+ipcMain.handle('tailscale:open-ui', async () => {
+  const res = await tsMgr.openUi(cfg.data.tailscale, cfg.data.tailscaleRuntime);
+  if (!res.ok) {
+    log('err', 'log.tsStartFail', { reason: res.reason || res.errKey });
+    return res;
+  }
+  log('sys', 'log.tsOpenedUi', { url: res.url });
+  return res;
+});
+
+ipcMain.handle('tailscale:serve-toggle', async (e, payload) => {
+  const tsCfg = cfg.data.tailscale;
+  const res = await tsMgr.toggleServe(tsCfg, payload || {});
+  const list = await launch.listProcesses();
+  const status = await tsMgr.getStatus(tsCfg, cfg.data.tailscaleRuntime, list);
+  if (!res.ok) {
+    log('err', 'log.tsServeFail', { reason: res.reason || res.errKey });
+    return { ...res, status };
+  }
+  if (res.enabled) {
+    log('ok', 'log.tsServeEnabled', {
+      url: (res.serve && res.serve.url) || `:${tsCfg.serveHttpsPort}`,
+      port: tsCfg.servePort,
+    });
+  } else {
+    log('warn', 'log.tsServeDisabled', { httpsPort: tsCfg.serveHttpsPort });
+  }
+  return { ...res, status };
+});
+
+ipcMain.handle('tailscale:test', async () => {
+  log('sys', 'log.tsTestStart');
+  const res = await tsMgr.runTest(cfg.data.tailscale, cfg.data.tailscaleRuntime);
+  const stepLabels = {
+    install: 'ts.stepInstall',
+    tailnet: 'ts.stepTailnet',
+    ping: 'ts.stepPing',
+  };
+  res.steps.forEach((step, idx) => {
+    const lvl = step.ok ? (step.warn ? 'warn' : 'ok') : (step.warn ? 'warn' : 'err');
+    log(lvl, 'log.tsTestStep', {
+      index: idx + 1,
+      label: stepLabels[step.id] || step.id,
+      summary: step.summary,
+      detail: step.detail ? ` (${step.detail})` : '',
+    });
+  });
+  return res;
+});
+
+ipcMain.handle('tailscale:pick-path', async (e, { target = 'gui' } = {}) => {
+  const isWin = process.platform === 'win32';
+  const filters = isWin
+    ? [{ name: 'Executables', extensions: ['exe', 'cmd', 'bat'] }, { name: 'All files', extensions: ['*'] }]
+    : [{ name: 'All files', extensions: ['*'] }];
+
+  const r = await dialog.showOpenDialog(win, {
+    title: target === 'cli' ? 'Select Tailscale CLI Executable' : 'Select Tailscale Application',
+    properties: ['openFile'],
+    filters,
+  });
+  if (r.canceled || !r.filePaths[0]) return { canceled: true };
+  const picked = r.filePaths[0];
+  if (target === 'gui') {
+    const resolved = appResolve.resolveSelectedPath(picked);
+    return {
+      canceled: false,
+      path: resolved.ok ? resolved.path : picked,
+      bundlePath: resolved.bundlePath || null,
+    };
+  }
+  return { canceled: false, path: picked, bundlePath: null };
+});
+
 ipcMain.handle('open-external', (e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
 });
@@ -1084,6 +1425,10 @@ app.whenReady().then(() => {
   cfg = new Config(app.getPath('userData'));
   mihomoMgr = mihomo.createManager(path.join(app.getPath('userData'), 'mihomo'));
   pbMgr = proxybridge.createManager(path.join(app.getPath('userData'), 'proxybridge'));
+  mbMgr = mobilebridge.createManager(path.join(app.getPath('userData'), 'mobilebridge'));
+  tsMgr = tailscale.createManager(path.join(app.getPath('userData'), 'tailscale'), {
+    openExternal: url => shell.openExternal(url),
+  });
   if (!cfg.data.mihomo.secret) {
     cfg.setMihomo({ secret: mihomo.generateSecret() });
   }
@@ -1108,6 +1453,27 @@ app.on('before-quit', () => {
   if (cfg && cfg.data.proxybridge && cfg.data.proxybridge.stopOnQuit && cfg.data.proxybridgeRuntime && pbMgr) {
     pbMgr.stop(cfg.data.proxybridge, cfg.data.proxybridgeRuntime, { sync: true });
     cfg.setProxyBridgeRuntime(null);
+  }
+  if (
+    cfg && cfg.data.mobilebridge
+    && cfg.data.mobilebridge.launchMode === 'serve'
+    && cfg.data.mobilebridge.stopOnQuit
+    && cfg.data.mobilebridgeRuntime
+    && cfg.data.mobilebridgeRuntime.launchMode === 'serve'
+    && mbMgr
+  ) {
+    mbMgr.stop(cfg.data.mobilebridge, cfg.data.mobilebridgeRuntime, { sync: true });
+    cfg.setMobileBridgeRuntime(null);
+  }
+  if (
+    cfg && cfg.data.tailscale
+    && cfg.data.tailscale.stopOnQuit
+    && cfg.data.tailscaleRuntime
+    && cfg.data.tailscaleRuntime.managed
+    && tsMgr
+  ) {
+    tsMgr.stop(cfg.data.tailscale, cfg.data.tailscaleRuntime, { sync: true });
+    cfg.setTailscaleRuntime(null);
   }
 });
 

@@ -24,18 +24,32 @@
         <button type="button" class="btn-modules" id="btnModulesMenu" aria-expanded="false" aria-haspopup="true">
           <span aria-hidden="true">⊞</span>
           <span data-i18n="mod.btn">模块</span>
-          <span class="mod-count" id="modCountBadge">1/3</span>
+          <span class="mod-count" id="modCountBadge">3/5</span>
         </button>
         <div class="modules-popover" id="modulesPopover" hidden role="menu">
           <div class="pop-title">
-            <span data-i18n="mod.title">辅助面板可见性</span>
-            <span class="mono" id="modPopCount">1 / 3</span>
+            <span data-i18n="mod.title">模块可见性</span>
+            <span class="mono" id="modPopCount">3 / 5</span>
           </div>
           <div class="pop-list">
             <label class="pop-item">
               <div class="pop-item-main">
-                <span class="pop-item-name" data-i18n="mod.tunnel">隧道与网络诊断</span>
-                <span class="pop-item-sub">TUNNEL &amp; DIAGNOSTICS</span>
+                <span class="pop-item-name" data-i18n="mod.mobilebridge">Mobile Bridge 通道</span>
+                <span class="pop-item-sub">CH03 MOBILE BRIDGE</span>
+              </div>
+              <input type="checkbox" data-panel="mobilebridge" checked>
+            </label>
+            <label class="pop-item">
+              <div class="pop-item-main">
+                <span class="pop-item-name" data-i18n="mod.tailscale">Tailscale 通道</span>
+                <span class="pop-item-sub">CH04 TAILSCALE</span>
+              </div>
+              <input type="checkbox" data-panel="tailscale" checked>
+            </label>
+            <label class="pop-item">
+              <div class="pop-item-main">
+                <span class="pop-item-name" data-i18n="mod.tunnel">链路拓扑与网络诊断</span>
+                <span class="pop-item-sub">TOPOLOGY &amp; DIAGNOSTICS</span>
               </div>
               <input type="checkbox" data-panel="tunnel">
             </label>
@@ -59,7 +73,7 @@
             <button type="button" data-preset="full" data-i18n="mod.presetFull">完整模式</button>
             <button type="button" data-preset="minimal" data-i18n="mod.presetMinimal">极简模式</button>
           </div>
-          <p class="pop-note" data-i18n="mod.note">核心引擎区与启动台常驻显示；隐藏隧道诊断时自动跳过后台测速。</p>
+          <p class="pop-note" data-i18n="mod.note">CH01/CH02 与启动台常驻显示；隐藏 CH03 或隧道诊断时自动跳过对应后台探测。</p>
         </div>
       </div>
       <div class="seg" id="langSeg" role="group" aria-label="语言 / Language">
@@ -162,63 +176,192 @@
       </div>
     </div>
 
+    <div class="channel-block" id="ch03" data-state="idle">
+      <div class="ps-row">
+        <i class="lamp" aria-hidden="true"></i>
+        <span class="ps-tag mono">CH03 MOBILE BRIDGE</span>
+        <span class="ps-val mono" id="mbStatusVal">—</span>
+        <span class="badge-pill" id="mbModeBadge" hidden>—</span>
+        <span class="badge-pill" id="mbTunnelBadge" hidden>—</span>
+        <div class="ps-acts">
+          <button type="button" class="btn-copy btn-primary" id="btnMbToggle" data-i18n="mb.start">启动 Mobile Bridge</button>
+          <button type="button" class="btn-copy" id="btnMbRestart" hidden data-i18n="mb.restart">重启</button>
+          <button type="button" class="btn-copy btn-action" id="btnMbDoctor" data-i18n="mb.doctor">自检</button>
+          <button type="button" class="btn-copy" id="btnMbConfig" data-i18n="mb.config">配置</button>
+        </div>
+      </div>
+      <div class="mihomo-meta mono">
+        <span id="mbMetaVer">—</span>
+        <span class="sep">·</span>
+        <span id="mbMetaNet">—</span>
+        <span class="sep">·</span>
+        <span id="mbMetaGuard">—</span>
+      </div>
+    </div>
+
+    <div class="channel-block" id="ch04" data-state="idle">
+      <div class="ps-row">
+        <i class="lamp" aria-hidden="true"></i>
+        <span class="ps-tag mono">CH04 TAILSCALE</span>
+        <span class="ps-val mono" id="tsStatusVal">—</span>
+        <span class="badge-pill" id="tsModeBadge" hidden>GUI</span>
+        <span class="badge-pill" id="tsSourceBadge" hidden>—</span>
+        <div class="ps-acts">
+          <button type="button" class="btn-copy btn-primary" id="btnTsToggle" data-i18n="ts.start">启动 Tailscale</button>
+          <button type="button" class="btn-copy btn-action" id="btnTsTest" data-i18n="ts.test">测试</button>
+          <button type="button" class="btn-copy" id="btnTsOpenUi" disabled data-i18n="ts.openUi">打开界面</button>
+          <button type="button" class="btn-copy" id="btnTsConfig" data-i18n="ts.config">配置</button>
+        </div>
+      </div>
+      <div class="mihomo-meta mono">
+        <span id="tsMetaVer">—</span>
+        <span class="sep">·</span>
+        <span id="tsMetaNet">—</span>
+        <span class="sep">·</span>
+        <span id="tsMetaServe">Serve: —</span>
+        <span class="sep">·</span>
+        <span id="tsMetaTest">Test: —</span>
+      </div>
+    </div>
+
     <p class="hint-mac" id="hintMac"><span data-i18n="hintMacA"></span><code>xattr -d com.apple.quarantine</code><span data-i18n="hintMacB"></span></p>
   </section>
 
-  <section class="tunnel-panel glass" id="panelTunnel" hidden aria-label="隧道连通性与诊断">
-    <div class="tunnel-head">
-      <div class="etiquette">TUNNEL &amp; DIAGNOSTICS<span class="cn" data-i18n="g.tunnel">／ 隧道与网络诊断</span></div>
-      <div class="scope-acts">
-        <button type="button" class="btn-copy btn-icon" id="btnToggleIp" data-i18n-title="toggleIp" aria-label="Toggle IP Visibility"></button>
-        <button type="button" class="btn-copy" id="btnDiagnose" data-i18n="reDiagnose">测速 / 刷新 IP</button>
-      </div>
-    </div>
-    <div class="tunnel">
-      <div class="node" id="nodeLocal" data-state="idle">
-        <span class="node-main">LOCAL</span>
-        <span class="node-sub mono" id="localIpReadout">127.0.0.1</span>
-      </div>
-      <div class="wire"><i class="pulse p1"></i><i class="pulse p2"></i></div>
-      <div class="node" id="nodeProxy" data-state="idle">
-        <span class="node-main" id="proxyReadout">:—</span>
-        <span class="node-sub mono" id="proxyKindReadout" data-i18n="node.proxyIdle">未探测</span>
-      </div>
-      <div class="wire"><i class="pulse p3"></i><i class="pulse p4"></i></div>
-      <div class="lanes">
-        <div class="lane" id="laneGoogle" data-state="idle">
-          <span class="lane-tag">GOOGLE</span>
-          <span class="lane-host">accounts.google.com</span>
-          <span class="lane-rtt mono" id="rttGoogle">—</span>
-        </div>
-        <div class="lane" id="laneGithub" data-state="idle">
-          <span class="lane-tag">GITHUB</span>
-          <span class="lane-host">github.com</span>
-          <span class="lane-rtt mono" id="rttGithub">—</span>
-        </div>
-        <div class="lane" id="laneCloudflare" data-state="idle">
-          <span class="lane-tag">CLOUDFLARE</span>
-          <span class="lane-host">1.1.1.1</span>
-          <span class="lane-rtt mono" id="rttCloudflare">—</span>
-        </div>
-        <div class="lane" id="laneOpenai" data-state="idle">
-          <span class="lane-tag">OPENAI</span>
-          <span class="lane-host">api.openai.com</span>
-          <span class="lane-rtt mono" id="rttOpenai">—</span>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <main class="deck" aria-label="多应用注入与启动">
+  <main class="deck topo-deck" id="topoDeck" aria-label="链路拓扑与多应用启动">
     <div class="deck-head">
-      <div class="etiquette">LAUNCH DECK<span class="cn" data-i18n="g.deck">／ 多应用注入与启动</span></div>
+      <div class="etiquette"><span id="deckTitleEn">LAUNCH DECK</span><span class="cn" id="deckTitleCn" data-i18n="g.deck">／ 多应用注入与启动</span></div>
       <div class="deck-acts">
+        <button type="button" class="btn-copy btn-icon" id="btnToggleIp" hidden data-i18n-title="toggleIp" aria-label="Toggle IP Visibility"></button>
+        <button type="button" class="btn-copy" id="btnDiagnose" hidden data-i18n="reDiagnose">测速 / 刷新 IP</button>
         <button type="button" class="btn-copy btn-primary" id="btnAddApp" data-i18n="app.add">+ 新增</button>
         <button type="button" class="btn-copy" id="btnImportApps" data-i18n="app.import">导入</button>
         <button type="button" class="btn-copy" id="btnExportApps" data-i18n="app.export">导出</button>
       </div>
     </div>
+
     <div class="deck-grid" id="deckGrid"></div>
+
+    <div class="topo-scroll" id="topoScroll" hidden>
+      <div class="topo-canvas" id="topoCanvas">
+        <svg class="topo-wires" id="topoWires" aria-hidden="true">
+          <defs>
+            <marker id="topo-arrow-live" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" class="topo-arrow-path live"></path>
+            </marker>
+            <marker id="topo-arrow-scan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" class="topo-arrow-path scan"></path>
+            </marker>
+            <marker id="topo-arrow-dead" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" class="topo-arrow-path dead"></path>
+            </marker>
+            <marker id="topo-arrow-idle" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+              <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" class="topo-arrow-path idle"></path>
+            </marker>
+          </defs>
+        </svg>
+
+        <!-- Col 1: LOCAL dashed container -->
+        <section class="topo-local" id="nodeLocal" data-state="idle">
+          <div class="topo-local-inner">
+            <div class="topo-local-head">
+              <span class="topo-local-tag">LOCAL</span>
+              <span class="topo-local-ip mono" id="localIpReadout">127.0.0.1</span>
+            </div>
+            <div class="topo-apps" id="topoAppList"></div>
+          </div>
+          <div class="topo-local-foot mono" data-i18n="topo.localFoot">进程树级注入 · 无系统代理污染</div>
+        </section>
+
+        <!-- Col 2: Gateway Boundary (CH01 Top <- CH02 Below, CH03 Bottom) -->
+        <section class="topo-col topo-gateway">
+          <div class="topo-gw-outbound">
+            <div class="topo-node topo-node-btn" id="nodeProxy" data-state="idle" role="button" tabindex="0">
+              <div class="topo-node-head">
+                <i class="topo-lamp" aria-hidden="true"></i>
+                <span class="topo-node-title mono" id="topoCh01Title">CH01 MIHOMO</span>
+                <span class="topo-node-meta mono" id="proxyReadout">:—</span>
+              </div>
+              <div class="topo-node-sub mono" id="proxyKindReadout" data-i18n="node.proxyIdle">未探测</div>
+            </div>
+
+            <div class="topo-node topo-node-btn" id="nodeProxyBridge" data-state="idle" role="button" tabindex="0">
+              <div class="topo-node-head">
+                <i class="topo-lamp" aria-hidden="true"></i>
+                <span class="topo-node-title mono">CH02 PROXYBRIDGE</span>
+                <span class="topo-node-meta mono" id="topoPbMode">GUI</span>
+              </div>
+              <div class="topo-node-sub mono" id="topoPbSub">—</div>
+            </div>
+          </div>
+
+          <div class="topo-node topo-node-btn" id="nodeMobileBridge" data-state="idle" role="button" tabindex="0">
+            <div class="topo-node-head">
+              <i class="topo-lamp" aria-hidden="true"></i>
+              <span class="topo-node-title mono">MOBILE BRIDGE</span>
+              <span class="topo-node-meta mono" id="topoMbPort">:58470</span>
+            </div>
+            <div class="topo-node-sub mono" id="topoMbSub">—</div>
+          </div>
+        </section>
+
+        <!-- Col 3: Relay & Exit (VPS Upper, CH04 Tailscale / Tunnel Lower) -->
+        <section class="topo-col topo-relay">
+          <div class="topo-node topo-node-vps" id="nodeVps" data-state="idle">
+            <div class="topo-node-head">
+              <i class="topo-lamp" aria-hidden="true"></i>
+              <span class="topo-node-title mono" data-i18n="topo.vps">VPS 出口节点</span>
+              <span class="topo-node-meta mono" id="topoVpsCountry">—</span>
+            </div>
+            <div class="topo-node-ip mono" id="topoVpsIp">—</div>
+            <div class="topo-node-sub mono" id="topoVpsSub">—</div>
+          </div>
+
+          <div class="topo-node topo-node-btn" id="nodeTailscale" data-state="idle" role="button" tabindex="0">
+            <div class="topo-node-head">
+              <i class="topo-lamp" aria-hidden="true"></i>
+              <span class="topo-node-title mono">TAILSCALE / TUNNEL</span>
+              <span class="topo-node-meta mono" id="topoTsTag">CH04</span>
+            </div>
+            <div class="topo-node-sub mono" id="topoTsSub">—</div>
+          </div>
+        </section>
+
+        <!-- Col 4: Targets (4 Single-Column TLS Lanes Upper, Mobile Phone Lower) -->
+        <section class="topo-col topo-targets">
+          <div class="lanes topo-lanes">
+            <div class="lane" id="laneGoogle" data-state="idle">
+              <span class="lane-tag">GOOGLE</span>
+              <span class="lane-host">accounts.google.com</span>
+              <span class="lane-rtt mono" id="rttGoogle">—</span>
+            </div>
+            <div class="lane" id="laneGithub" data-state="idle">
+              <span class="lane-tag">GITHUB</span>
+              <span class="lane-host">github.com</span>
+              <span class="lane-rtt mono" id="rttGithub">—</span>
+            </div>
+            <div class="lane" id="laneCloudflare" data-state="idle">
+              <span class="lane-tag">CLOUDFLARE</span>
+              <span class="lane-host">1.1.1.1</span>
+              <span class="lane-rtt mono" id="rttCloudflare">—</span>
+            </div>
+            <div class="lane" id="laneOpenai" data-state="idle">
+              <span class="lane-tag">OPENAI</span>
+              <span class="lane-host">api.openai.com</span>
+              <span class="lane-rtt mono" id="rttOpenai">—</span>
+            </div>
+          </div>
+
+          <div class="topo-node topo-node-btn" id="nodePhone" data-state="idle" role="button" tabindex="0">
+            <div class="topo-node-head">
+              <i class="topo-lamp" aria-hidden="true"></i>
+              <span class="topo-node-title mono">MOBILE PHONE</span>
+              <span class="topo-node-meta mono" id="topoPhoneRtt">—</span>
+            </div>
+            <div class="topo-node-sub mono" id="topoPhoneSub">—</div>
+          </div>
+        </section>
+      </div>
+    </div>
   </main>
 
   <section class="envmap glass" id="panelEnvmap" hidden aria-label="注入变量预览">
@@ -240,6 +383,10 @@
       <span class="foot-keys" data-i18n="footKeys">F11 全屏 · 双击标题栏最大化</span>
     </div>
   </aside>
+</div>
+
+<div class="modal-backdrop" id="appDetailModal" hidden role="dialog" aria-modal="true" aria-labelledby="detailModalTitle">
+  <div class="modal-card glass app-detail-card" id="appDetailCard"></div>
 </div>
 
 <div class="modal-backdrop" id="appModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
@@ -456,6 +603,185 @@
       <div class="modal-foot-right">
         <button type="button" class="btn ghost" id="btnPbModalCancel" data-i18n="modal.cancel">取消</button>
         <button type="button" class="btn" id="btnPbModalSave" data-i18n="modal.save">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="mobilebridgeModal" hidden role="dialog" aria-modal="true" aria-labelledby="mbModalTitle">
+  <div class="modal-card glass">
+    <div class="modal-head">
+      <div>
+        <h2 class="modal-title" id="mbModalTitle" data-i18n="mbModal.title">Mobile Bridge 远程守护桥配置</h2>
+        <p class="field-hint" data-i18n="mbModal.subtitle">支持按需进程托管（serve）与开机自启（LaunchAgent）双模式，停止自动兜底清理并保留配对凭据</p>
+      </div>
+      <button type="button" class="btn-copy" id="btnMbModalClose" aria-label="Close">×</button>
+    </div>
+
+    <div class="modal-grid">
+      <div class="field field-full">
+        <span class="field-label" data-i18n="mbModal.mode">启动方式</span>
+        <div class="seg seg-inline" id="mbModeSeg" role="group">
+          <button type="button" data-mb-mode="serve" aria-pressed="true" data-i18n="mbModal.modeServe">按需托管（serve）</button>
+          <button type="button" data-mb-mode="launchagent" aria-pressed="false" data-i18n="mbModal.modeAgent">开机自启（LaunchAgent）</button>
+        </div>
+        <p class="field-hint" id="mbModeHint" data-i18n="mbModal.modeServeHint">按需模式：不写 LaunchAgent plist、不开机自启；点击停止立即释放隧道与防休眠进程。</p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="mbModal.nodePath">外部 Node.js（>= 22）路径（留空自动探测）</span>
+        <div class="path-row">
+          <input class="input mono" id="mbNodePath" type="text" data-i18n-ph="mbModal.nodePh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickMbNode" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="mbNodeHint"></p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="mbModal.scriptPath">ag-mobile-bridge.mjs 脚本路径（留空自动探测）</span>
+        <div class="path-row">
+          <input class="input mono" id="mbScriptPath" type="text" data-i18n-ph="mbModal.scriptPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickMbScript" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="mbScriptHint"></p>
+      </div>
+
+      <div class="field field-full modal-grid-2">
+        <label class="field">
+          <span class="field-label" data-i18n="mbModal.port">监听端口</span>
+          <input class="input mono" id="mbPort" type="number" min="1024" max="65535" value="58470">
+        </label>
+        <div class="field">
+          <span class="field-label" data-i18n="mbModal.stateDir">状态目录（留空默认）</span>
+          <div class="path-row">
+            <input class="input mono" id="mbStateDir" type="text" data-i18n-ph="mbModal.stateDirPh" spellcheck="false">
+            <button type="button" class="btn ghost" id="btnPickMbStateDir" data-i18n="modal.browse">浏览…</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <div class="cli-box" id="mbServeOptions">
+          <label class="switch-row" id="mbAllowSleepRow">
+            <input type="checkbox" id="mbAllowSleep">
+            <span data-i18n="mbModal.allowSleep">允许 Mac 正常休眠（--allow-sleep，休眠后手机会断连；默认关闭即防休眠）</span>
+          </label>
+          <label class="switch-row" id="mbStopOnQuitRow">
+            <input type="checkbox" id="mbStopOnQuit">
+            <span data-i18n="mbModal.stopOnQuit">关闭 Proxy Launcher 时自动停止托管的 Mobile Bridge（默认关闭：后台常驻）</span>
+          </label>
+          <p class="field-hint warn" id="mbAgentOnlyHint" hidden data-i18n="mbModal.agentOnlyHint">LaunchAgent 模式下由系统守护接管，退出 Proxy Launcher 不会卸载服务，防休眠沿用官方默认行为。</p>
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <div class="override-box">
+          <span class="field-label" data-i18n="mbModal.setupTitle">新环境一行初始化（零 npm 依赖 · cloudflared 免登录）</span>
+          <code>brew install node cloudflared &amp;&amp; git clone https://github.com/oxmumu3/ag-mobile-bridge.git ~/.local/share/ag-mobile-bridge</code>
+        </div>
+      </div>
+    </div>
+
+    <p class="modal-err mono" id="mbModalErr" hidden></p>
+
+    <div class="modal-foot">
+      <div class="modal-foot-right">
+        <button type="button" class="btn ghost" id="btnMbModalCancel" data-i18n="modal.cancel">取消</button>
+        <button type="button" class="btn" id="btnMbModalSave" data-i18n="modal.save">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal-backdrop" id="tailscaleModal" hidden role="dialog" aria-modal="true" aria-labelledby="tsModalTitle">
+  <div class="modal-card glass">
+    <div class="modal-head">
+      <div>
+        <h2 class="modal-title" id="tsModalTitle" data-i18n="tsModal.title">Tailscale 组网与 Serve 配置</h2>
+        <p class="field-hint" data-i18n="tsModal.subtitle">支持 GUI 客户端与 CLI 控制双模式（复用系统扩展或 tailscaled，无需 sudo）</p>
+      </div>
+      <button type="button" class="btn-copy" id="btnTsModalClose" aria-label="Close">×</button>
+    </div>
+
+    <div class="modal-grid">
+      <div class="field field-full">
+        <span class="field-label" data-i18n="tsModal.mode">运行模式</span>
+        <div class="seg seg-inline" id="tsModeSeg" role="group">
+          <button type="button" data-ts-mode="gui" aria-pressed="true" data-i18n="tsModal.modeGui">GUI 模式</button>
+          <button type="button" data-ts-mode="cli" aria-pressed="false" data-i18n="tsModal.modeCli">CLI 模式</button>
+        </div>
+        <p class="field-hint" id="tsModeHint" data-i18n="tsModal.modeGuiHint">GUI 模式：启动时先拉起 Tailscale.app 再执行 up；停止时执行 down 并退出 App。</p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="tsModal.guiPath">GUI 应用路径（留空自动探测）</span>
+        <div class="path-row">
+          <input class="input mono" id="tsGuiPath" type="text" data-i18n-ph="tsModal.guiPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickTsGui" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="tsGuiHint"></p>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="tsModal.cliPath">CLI 可执行文件路径（留空优先探测 App 内置 CLI）</span>
+        <div class="path-row">
+          <input class="input mono" id="tsCliPath" type="text" data-i18n-ph="tsModal.cliPh" spellcheck="false">
+          <button type="button" class="btn ghost" id="btnPickTsCli" data-i18n="modal.browse">浏览…</button>
+        </div>
+        <p class="field-hint mono" id="tsCliHint"></p>
+      </div>
+
+      <div class="field field-full">
+        <div class="cli-box" id="tsCliArgsBox">
+          <span class="field-label" data-i18n="tsModal.cliArgs">CLI 自定义 up 参数（可选，例如 --accept-routes）</span>
+          <input class="input mono" id="tsCliArgs" type="text" data-i18n-ph="tsModal.cliArgsPh" spellcheck="false">
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <div class="cli-box">
+          <span class="field-label" data-i18n="tsModal.serveTitle">Tailscale Serve 私有 HTTPS 反代（仅操作指定端口，不影响其他规则）</span>
+          <label class="switch-row">
+            <input type="checkbox" id="tsAutoServe">
+            <span data-i18n="tsModal.autoServe">启动 Tailscale 时自动确保 tailscale serve --bg</span>
+          </label>
+          <div class="modal-grid-2">
+            <label class="field">
+              <span class="field-label" data-i18n="tsModal.servePort">本地目标端口</span>
+              <input class="input mono" id="tsServePort" type="number" min="1024" max="65535" value="58470">
+            </label>
+            <label class="field">
+              <span class="field-label" data-i18n="tsModal.serveHttpsPort">Tailnet HTTPS 端口</span>
+              <input class="input mono" id="tsServeHttpsPort" type="number" min="1" max="65535" value="443">
+            </label>
+          </div>
+          <div class="serve-action-row">
+            <span class="field-hint mono" id="tsServeLiveHint">Serve: —</span>
+            <button type="button" class="btn-copy" id="btnTsServeToggle" data-i18n="tsModal.serveEnable">开启 Serve</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <span class="field-label" data-i18n="tsModal.testPeer">测试目标 Peer（留空则自动选取首个在线对端）</span>
+        <input class="input mono" id="tsTestPeer" type="text" data-i18n-ph="tsModal.testPeerPh" spellcheck="false">
+        <div class="template-bar" id="tsPeerChips"></div>
+      </div>
+
+      <div class="field field-full">
+        <label class="switch-row">
+          <input type="checkbox" id="tsStopOnQuit">
+          <span data-i18n="tsModal.stopOnQuit">关闭 Proxy Launcher 时自动停止托管的 Tailscale（默认关闭：后台常驻）</span>
+        </label>
+      </div>
+    </div>
+
+    <p class="modal-err mono" id="tsModalErr" hidden></p>
+
+    <div class="modal-foot">
+      <div class="modal-foot-right">
+        <button type="button" class="btn ghost" id="btnTsModalCancel" data-i18n="modal.cancel">取消</button>
+        <button type="button" class="btn" id="btnTsModalSave" data-i18n="modal.save">保存</button>
       </div>
     </div>
   </div>

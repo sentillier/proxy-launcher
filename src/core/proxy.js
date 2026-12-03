@@ -312,20 +312,93 @@ async function scan(manual, onEach, opts = {}) {
   };
 }
 
-async function pingTargets(ep, timeout = 3500) {
-  if (!ep) {
-    return Promise.all(PING_TARGETS.map(target => new Promise(resolve => {
-      const t0 = Date.now();
-      const sock = net.connect({ host: target.host, port: target.port, timeout });
-      sock.on('connect', () => { sock.destroy(); resolve({ ...target, ok: true, rtt: Date.now() - t0 }); });
-      sock.on('error', err => { sock.destroy(); resolve({ ...target, ok: false, reason: err.code || 'error', rtt: Date.now() - t0 }); });
-      sock.on('timeout', () => { sock.destroy(); resolve({ ...target, ok: false, reason: 'timeout', rtt: timeout }); });
-    })));
+function tlsTargetOptions(host, extra = {}) {
+  return net.isIP(host)
+    ? { host, ...extra }
+    : { servername: host, ...extra };
+}
+
+function tlsPingDirect(target, timeout = 5000, tlsOpts = {}) {
+  const t0 = Date.now();
+  return new Promise(resolve => {
+    const secure = tls.connect({
+      host: target.host,
+      port: target.port,
+      ...tlsTargetOptions(target.host),
+      ...tlsOpts,
+    });
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      secure.destroy();
+      resolve(result);
+    };
+    const fail = reason => finish({ ...target, ok: false, reason, rtt: Date.now() - t0 });
+
+    secure.setTimeout(timeout);
+    secure.once('secureConnect', () => finish({ ...target, ok: true, reason: 'TLS', rtt: Date.now() - t0 }));
+    secure.on('error', err => fail(err.code || err.message || 'tls error'));
+    secure.on('timeout', () => fail('timeout'));
+    secure.on('close', () => fail('connection closed'));
+  });
+}
+
+async function tlsPingOverProxy(ep, target, timeout = 5000, tlsOpts = {}) {
+  const t0 = Date.now();
+  let sock;
+  let rest;
+  try {
+    ({ sock, rest } = await (ep.kind === 'socks5' ? socks5Tunnel : httpTunnel)(ep, target, timeout));
+  } catch (err) {
+    return {
+      ok: false,
+      reason: err.message,
+      rtt: typeof err.rtt === 'number' ? err.rtt : (Date.now() - t0),
+    };
   }
 
-  const connectFn = ep.kind === 'socks5' ? socks5Connect : httpConnect;
-  return Promise.all(PING_TARGETS.map(async target => {
-    const res = await connectFn(ep, target, timeout);
+  const left = timeout - (Date.now() - t0);
+  if (left <= 0) {
+    sock.destroy();
+    return { ok: false, reason: 'timeout', rtt: Date.now() - t0 };
+  }
+
+  return new Promise(resolve => {
+    if (rest && rest.length) sock.unshift(rest);
+    const secure = tls.connect({
+      socket: sock,
+      ...tlsTargetOptions(target.host),
+      ...tlsOpts,
+    });
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      secure.destroy();
+      sock.destroy();
+      resolve(result);
+    };
+    const fail = reason => finish({ ok: false, reason, rtt: Date.now() - t0 });
+
+    sock.on('error', err => fail(err.code || 'socket error'));
+    secure.setTimeout(left);
+    secure.once('secureConnect', () => finish({ ok: true, reason: 'TLS', rtt: Date.now() - t0 }));
+    secure.on('error', err => fail(err.code || err.message || 'tls error'));
+    secure.on('timeout', () => fail('timeout'));
+    secure.on('close', () => fail('connection closed'));
+  });
+}
+
+async function pingTargets(ep, timeout = 5000, opts = {}) {
+  const targets = Array.isArray(opts.targets) ? opts.targets : PING_TARGETS;
+  const tlsOpts = opts.tlsOptions || {};
+  if (!ep) {
+    return Promise.all(targets.map(target => tlsPingDirect(target, timeout, tlsOpts)));
+  }
+
+  return Promise.all(targets.map(async target => {
+    const res = await tlsPingOverProxy(ep, target, timeout, tlsOpts);
     return {
       ...target,
       ok: res.ok,
@@ -342,7 +415,7 @@ async function httpsOverProxy(ep, target, timeout = 6000) {
 
   return new Promise((resolve, reject) => {
     if (rest.length) sock.unshift(rest);
-    const secure = tls.connect({ socket: sock, servername: target.host });
+    const secure = tls.connect({ socket: sock, ...tlsTargetOptions(target.host) });
     let settled = false;
     let head = '';
     const fail = reason => {
@@ -497,6 +570,7 @@ module.exports = {
   httpConnect,
   socks5Connect,
   pingTargets,
+  tlsPingOverProxy,
   fetchIpInfo,
   httpsOverProxy,
   checkPreflight,

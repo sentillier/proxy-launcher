@@ -22,10 +22,34 @@ const DEFAULT_PROXYBRIDGE_CONFIG = {
   testUrl: 'https://www.google.com/generate_204',
 };
 
+const DEFAULT_MOBILEBRIDGE_CONFIG = {
+  launchMode: 'serve',
+  nodePath: '',
+  entryScript: '',
+  stateDir: '',
+  port: 58470,
+  allowSleep: false,
+  stopOnQuit: false,
+};
+
+const DEFAULT_TAILSCALE_CONFIG = {
+  mode: 'gui',
+  guiPath: '',
+  cliPath: '',
+  cliArgs: '',
+  autoServe: false,
+  servePort: 58470,
+  serveHttpsPort: 443,
+  testPeer: '',
+  stopOnQuit: false,
+};
+
 const DEFAULT_UI_PANELS = {
   tunnel: false,
   envmap: false,
   console: true,
+  mobilebridge: true,
+  tailscale: true,
 };
 
 function generateAppId() {
@@ -39,6 +63,11 @@ function isPlainObject(val) {
 function sanitizePort(val, fallback) {
   const n = Number(val);
   return Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : fallback;
+}
+
+function sanitizeAnyPort(val, fallback) {
+  const n = Number(val);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : fallback;
 }
 
 class Config {
@@ -57,9 +86,26 @@ class Config {
       mihomoRuntime: null,
       proxybridge: { ...DEFAULT_PROXYBRIDGE_CONFIG },
       proxybridgeRuntime: null,
+      mobilebridge: { ...DEFAULT_MOBILEBRIDGE_CONFIG },
+      mobilebridgeRuntime: null,
+      tailscale: { ...DEFAULT_TAILSCALE_CONFIG },
+      tailscaleRuntime: null,
       uiPanels: { ...DEFAULT_UI_PANELS },
     };
     this.load();
+  }
+
+  sanitizeMobileBridge(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+    return {
+      launchMode: src.launchMode === 'launchagent' ? 'launchagent' : 'serve',
+      nodePath: typeof src.nodePath === 'string' ? src.nodePath.trim() : '',
+      entryScript: typeof src.entryScript === 'string' ? src.entryScript.trim() : '',
+      stateDir: typeof src.stateDir === 'string' ? src.stateDir.trim() : '',
+      port: sanitizePort(src.port, DEFAULT_MOBILEBRIDGE_CONFIG.port),
+      allowSleep: Boolean(src.allowSleep),
+      stopOnQuit: Boolean(src.stopOnQuit),
+    };
   }
 
   sanitizeProxyBridge(raw) {
@@ -82,12 +128,29 @@ class Config {
     };
   }
 
+  sanitizeTailscale(raw) {
+    const src = isPlainObject(raw) ? raw : {};
+    return {
+      mode: src.mode === 'cli' ? 'cli' : 'gui',
+      guiPath: typeof src.guiPath === 'string' ? src.guiPath.trim() : '',
+      cliPath: typeof src.cliPath === 'string' ? src.cliPath.trim() : '',
+      cliArgs: typeof src.cliArgs === 'string' ? src.cliArgs.trim() : '',
+      autoServe: Boolean(src.autoServe),
+      servePort: sanitizePort(src.servePort, DEFAULT_TAILSCALE_CONFIG.servePort),
+      serveHttpsPort: sanitizeAnyPort(src.serveHttpsPort, DEFAULT_TAILSCALE_CONFIG.serveHttpsPort),
+      testPeer: typeof src.testPeer === 'string' ? src.testPeer.trim() : '',
+      stopOnQuit: Boolean(src.stopOnQuit),
+    };
+  }
+
   sanitizeUiPanels(raw) {
     const src = isPlainObject(raw) ? raw : {};
     return {
       tunnel: typeof src.tunnel === 'boolean' ? src.tunnel : DEFAULT_UI_PANELS.tunnel,
       envmap: typeof src.envmap === 'boolean' ? src.envmap : DEFAULT_UI_PANELS.envmap,
       console: typeof src.console === 'boolean' ? src.console : DEFAULT_UI_PANELS.console,
+      mobilebridge: typeof src.mobilebridge === 'boolean' ? src.mobilebridge : DEFAULT_UI_PANELS.mobilebridge,
+      tailscale: typeof src.tailscale === 'boolean' ? src.tailscale : DEFAULT_UI_PANELS.tailscale,
     };
   }
 
@@ -128,6 +191,10 @@ class Config {
           mihomoRuntime: isPlainObject(raw.mihomoRuntime) ? raw.mihomoRuntime : null,
           proxybridge: this.sanitizeProxyBridge(raw.proxybridge),
           proxybridgeRuntime: isPlainObject(raw.proxybridgeRuntime) ? raw.proxybridgeRuntime : null,
+          mobilebridge: this.sanitizeMobileBridge(raw.mobilebridge),
+          mobilebridgeRuntime: isPlainObject(raw.mobilebridgeRuntime) ? raw.mobilebridgeRuntime : null,
+          tailscale: this.sanitizeTailscale(raw.tailscale),
+          tailscaleRuntime: isPlainObject(raw.tailscaleRuntime) ? raw.tailscaleRuntime : null,
           uiPanels: this.sanitizeUiPanels(raw.uiPanels),
         };
       }
@@ -155,6 +222,12 @@ class Config {
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'proxybridge')) {
       next.proxybridge = this.sanitizeProxyBridge({ ...this.data.proxybridge, ...patch.proxybridge });
+    }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'mobilebridge')) {
+      next.mobilebridge = this.sanitizeMobileBridge({ ...this.data.mobilebridge, ...patch.mobilebridge });
+    }
+    if (patch && Object.prototype.hasOwnProperty.call(patch, 'tailscale')) {
+      next.tailscale = this.sanitizeTailscale({ ...this.data.tailscale, ...patch.tailscale });
     }
     if (patch && Object.prototype.hasOwnProperty.call(patch, 'uiPanels')) {
       next.uiPanels = this.sanitizeUiPanels({ ...this.data.uiPanels, ...patch.uiPanels });
@@ -186,6 +259,30 @@ class Config {
     this.data.proxybridgeRuntime = isPlainObject(record) ? { ...record } : null;
     this.save();
     return this.data.proxybridgeRuntime;
+  }
+
+  setMobileBridge(patch) {
+    this.data.mobilebridge = this.sanitizeMobileBridge({ ...this.data.mobilebridge, ...(isPlainObject(patch) ? patch : {}) });
+    this.save();
+    return this.data.mobilebridge;
+  }
+
+  setMobileBridgeRuntime(record) {
+    this.data.mobilebridgeRuntime = isPlainObject(record) ? { ...record } : null;
+    this.save();
+    return this.data.mobilebridgeRuntime;
+  }
+
+  setTailscale(patch) {
+    this.data.tailscale = this.sanitizeTailscale({ ...this.data.tailscale, ...(isPlainObject(patch) ? patch : {}) });
+    this.save();
+    return this.data.tailscale;
+  }
+
+  setTailscaleRuntime(record) {
+    this.data.tailscaleRuntime = isPlainObject(record) ? { ...record } : null;
+    this.save();
+    return this.data.tailscaleRuntime;
   }
 
   setUiPanels(patch) {
@@ -328,4 +425,6 @@ class Config {
 module.exports = Config;
 module.exports.generateAppId = generateAppId;
 module.exports.DEFAULT_PROXYBRIDGE_CONFIG = DEFAULT_PROXYBRIDGE_CONFIG;
+module.exports.DEFAULT_MOBILEBRIDGE_CONFIG = DEFAULT_MOBILEBRIDGE_CONFIG;
+module.exports.DEFAULT_TAILSCALE_CONFIG = DEFAULT_TAILSCALE_CONFIG;
 module.exports.DEFAULT_UI_PANELS = DEFAULT_UI_PANELS;

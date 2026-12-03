@@ -1,6 +1,5 @@
 const $ = id => document.getElementById(id);
 const t = (k, p) => window.I18N.t(k, p);
-const tunnel = document.querySelector('.tunnel');
 
 const els = {
   root: document.documentElement,
@@ -8,10 +7,16 @@ const els = {
   osChip: $('osChip'), revChip: $('revChip'), langSeg: $('langSeg'), themeSeg: $('themeSeg'),
   modulesWrap: $('modulesWrap'), btnModulesMenu: $('btnModulesMenu'),
   modCountBadge: $('modCountBadge'), modPopCount: $('modPopCount'), modulesPopover: $('modulesPopover'),
-  panelTunnel: $('panelTunnel'), panelEnvmap: $('panelEnvmap'), panelConsole: $('panelConsole'),
-  nodeLocal: $('nodeLocal'), nodeProxy: $('nodeProxy'),
-  localIpReadout: $('localIpReadout'),
-  proxyReadout: $('proxyReadout'), proxyKindReadout: $('proxyKindReadout'),
+  panelEnvmap: $('panelEnvmap'), panelConsole: $('panelConsole'),
+  topoDeck: $('topoDeck'), deckTitleEn: $('deckTitleEn'), deckTitleCn: $('deckTitleCn'),
+  topoScroll: $('topoScroll'), topoCanvas: $('topoCanvas'), topoWires: $('topoWires'),
+  nodeLocal: $('nodeLocal'), localIpReadout: $('localIpReadout'), topoAppList: $('topoAppList'),
+  nodeProxy: $('nodeProxy'), topoCh01Title: $('topoCh01Title'), proxyReadout: $('proxyReadout'), proxyKindReadout: $('proxyKindReadout'),
+  nodeProxyBridge: $('nodeProxyBridge'), topoPbMode: $('topoPbMode'), topoPbSub: $('topoPbSub'),
+  nodeMobileBridge: $('nodeMobileBridge'), topoMbPort: $('topoMbPort'), topoMbSub: $('topoMbSub'),
+  nodeVps: $('nodeVps'), topoVpsCountry: $('topoVpsCountry'), topoVpsIp: $('topoVpsIp'), topoVpsSub: $('topoVpsSub'),
+  nodeTailscale: $('nodeTailscale'), topoTsTag: $('topoTsTag'), topoTsSub: $('topoTsSub'),
+  nodePhone: $('nodePhone'), topoPhoneRtt: $('topoPhoneRtt'), topoPhoneSub: $('topoPhoneSub'),
   laneGoogle: $('laneGoogle'), laneGithub: $('laneGithub'), laneCloudflare: $('laneCloudflare'), laneOpenai: $('laneOpenai'),
   rttGoogle: $('rttGoogle'), rttGithub: $('rttGithub'), rttCloudflare: $('rttCloudflare'), rttOpenai: $('rttOpenai'),
   btnToggleIp: $('btnToggleIp'), btnDiagnose: $('btnDiagnose'),
@@ -26,12 +31,19 @@ const els = {
   ch02: $('ch02'), pbStatusVal: $('pbStatusVal'), pbModeBadge: $('pbModeBadge'), pbSourceBadge: $('pbSourceBadge'),
   btnPbToggle: $('btnPbToggle'), btnPbTest: $('btnPbTest'), btnPbOpenUi: $('btnPbOpenUi'), btnPbConfig: $('btnPbConfig'),
   pbMetaVer: $('pbMetaVer'), pbMetaExt: $('pbMetaExt'), pbMetaCfg: $('pbMetaCfg'), pbMetaTest: $('pbMetaTest'),
+  ch03: $('ch03'), mbStatusVal: $('mbStatusVal'), mbModeBadge: $('mbModeBadge'), mbTunnelBadge: $('mbTunnelBadge'),
+  btnMbToggle: $('btnMbToggle'), btnMbRestart: $('btnMbRestart'), btnMbDoctor: $('btnMbDoctor'), btnMbConfig: $('btnMbConfig'),
+  mbMetaVer: $('mbMetaVer'), mbMetaNet: $('mbMetaNet'), mbMetaGuard: $('mbMetaGuard'),
+  ch04: $('ch04'), tsStatusVal: $('tsStatusVal'), tsModeBadge: $('tsModeBadge'), tsSourceBadge: $('tsSourceBadge'),
+  btnTsToggle: $('btnTsToggle'), btnTsTest: $('btnTsTest'), btnTsOpenUi: $('btnTsOpenUi'), btnTsConfig: $('btnTsConfig'),
+  tsMetaVer: $('tsMetaVer'), tsMetaNet: $('tsMetaNet'), tsMetaServe: $('tsMetaServe'), tsMetaTest: $('tsMetaTest'),
   btnRetarget: $('btnRetarget'), btnProxyManual: $('btnProxyManual'), preflightToggle: $('preflightToggle'),
   proxyForm: $('proxyForm'), proxyInput: $('proxyInput'), proxyApply: $('proxyApply'), proxyClear: $('proxyClear'),
   deckGrid: $('deckGrid'), btnAddApp: $('btnAddApp'), btnImportApps: $('btnImportApps'), btnExportApps: $('btnExportApps'),
   copyBar: $('copyBar'), envTitleCn: $('envTitleCn'), envGrid: $('envGrid'), argsPreview: $('argsPreview'),
   consoleBody: $('consoleBody'), plateCn: $('plateCn'), btnMax: $('btnMax'), btnFull: $('btnFull'),
 
+  appDetailModal: $('appDetailModal'), appDetailCard: $('appDetailCard'),
   appModal: $('appModal'), modalTitle: $('modalTitle'), templateBar: $('templateBar'),
   templateHint: $('templateHint'), fName: $('fName'), fKindSeg: $('fKindSeg'),
   fPath: $('fPath'), btnPickPath: $('btnPickPath'), fBundleHint: $('fBundleHint'),
@@ -53,6 +65,25 @@ const els = {
   pbCliPath: $('pbCliPath'), btnPickPbCli: $('btnPickPbCli'), pbCliHint: $('pbCliHint'),
   pbCliArgsBox: $('pbCliArgsBox'), pbCliArgs: $('pbCliArgs'), pbTestUrl: $('pbTestUrl'), pbStopOnQuit: $('pbStopOnQuit'),
   pbModalErr: $('pbModalErr'), btnPbModalCancel: $('btnPbModalCancel'), btnPbModalSave: $('btnPbModalSave'),
+
+  mbModal: $('mobilebridgeModal'), btnMbModalClose: $('btnMbModalClose'),
+  mbModeSeg: $('mbModeSeg'), mbModeHint: $('mbModeHint'),
+  mbNodePath: $('mbNodePath'), btnPickMbNode: $('btnPickMbNode'), mbNodeHint: $('mbNodeHint'),
+  mbScriptPath: $('mbScriptPath'), btnPickMbScript: $('btnPickMbScript'), mbScriptHint: $('mbScriptHint'),
+  mbPort: $('mbPort'), mbStateDir: $('mbStateDir'), btnPickMbStateDir: $('btnPickMbStateDir'),
+  mbAllowSleepRow: $('mbAllowSleepRow'), mbAllowSleep: $('mbAllowSleep'),
+  mbStopOnQuitRow: $('mbStopOnQuitRow'), mbStopOnQuit: $('mbStopOnQuit'), mbAgentOnlyHint: $('mbAgentOnlyHint'),
+  mbModalErr: $('mbModalErr'), btnMbModalCancel: $('btnMbModalCancel'), btnMbModalSave: $('btnMbModalSave'),
+
+  tsModal: $('tailscaleModal'), btnTsModalClose: $('btnTsModalClose'),
+  tsModeSeg: $('tsModeSeg'), tsModeHint: $('tsModeHint'),
+  tsGuiPath: $('tsGuiPath'), btnPickTsGui: $('btnPickTsGui'), tsGuiHint: $('tsGuiHint'),
+  tsCliPath: $('tsCliPath'), btnPickTsCli: $('btnPickTsCli'), tsCliHint: $('tsCliHint'),
+  tsCliArgsBox: $('tsCliArgsBox'), tsCliArgs: $('tsCliArgs'),
+  tsAutoServe: $('tsAutoServe'), tsServePort: $('tsServePort'), tsServeHttpsPort: $('tsServeHttpsPort'),
+  tsServeLiveHint: $('tsServeLiveHint'), btnTsServeToggle: $('btnTsServeToggle'),
+  tsTestPeer: $('tsTestPeer'), tsPeerChips: $('tsPeerChips'), tsStopOnQuit: $('tsStopOnQuit'),
+  tsModalErr: $('tsModalErr'), btnTsModalCancel: $('btnTsModalCancel'), btnTsModalSave: $('btnTsModalSave'),
 };
 
 let appName = { en: 'Proxy Launcher', zh: '代理注入启动器' };
@@ -165,7 +196,33 @@ const state = {
   pbBusy: null, // 'starting' | 'stopping' | 'testing' | null
   pbLastTest: '—',
   pbLastTestOk: null,
-  uiPanels: { tunnel: false, envmap: false, console: true },
+  mbConfig: {
+    launchMode: 'serve',
+    nodePath: '',
+    entryScript: '',
+    stateDir: '',
+    port: 58470,
+    allowSleep: false,
+    stopOnQuit: false,
+  },
+  mbStatus: null,
+  mbBusy: null, // 'starting' | 'stopping' | 'restarting' | 'doctor' | null
+  tsConfig: {
+    mode: 'gui',
+    guiPath: '',
+    cliPath: '',
+    cliArgs: '',
+    autoServe: false,
+    servePort: 58470,
+    serveHttpsPort: 443,
+    testPeer: '',
+    stopOnQuit: false,
+  },
+  tsStatus: null,
+  tsBusy: null, // 'starting' | 'stopping' | 'testing' | 'serve' | null
+  tsLastTest: '—',
+  tsLastTestOk: null,
+  uiPanels: { tunnel: false, envmap: false, console: true, mobilebridge: true, tailscale: true },
   lockedReason: 'stopped', // 'stopped' | 'unreachable' | null
   best: null,
   noProxy: 'localhost,127.0.0.1,::1',
@@ -174,6 +231,7 @@ const state = {
   activeAppId: null,
   statusByAppId: {},
   cardStateByAppId: {},
+  detailAppId: null,
   ownCliByAppId: {},
   ipInfo: { direct: null, proxy: null },
   pings: [],
@@ -184,6 +242,8 @@ const state = {
   modal: { open: false, editId: null, kind: 'desktop', bundlePath: null, templateId: null },
   mihomoModal: { open: false, sourceType: 'url' },
   pbModal: { open: false, mode: 'gui' },
+  mbModal: { open: false, launchMode: 'serve' },
+  tsModal: { open: false, mode: 'gui' },
 };
 
 let statusBusy = false;
@@ -318,6 +378,12 @@ function applyStatus(res, render = true) {
   if (res && res.proxybridgeStatus) {
     state.pbStatus = res.proxybridgeStatus;
   }
+  if (res && res.mobilebridgeStatus && !res.mobilebridgeStatus.skipped) {
+    state.mbStatus = res.mobilebridgeStatus;
+  }
+  if (res && res.tailscaleStatus && !res.tailscaleStatus.skipped) {
+    state.tsStatus = res.tailscaleStatus;
+  }
   if (res && res.mihomoStatus) {
     const wasRunning = state.mihomoStatus && state.mihomoStatus.running;
     state.mihomoStatus = res.mihomoStatus;
@@ -342,7 +408,12 @@ function applyStatus(res, render = true) {
   if (render) {
     renderProxy();
     renderProxyBridge();
+    renderMobileBridge();
+    renderTailscale();
     renderDeck();
+    if (state.uiPanels && state.uiPanels.tunnel) {
+      renderTunnel();
+    }
   }
 }
 
@@ -456,23 +527,30 @@ function renderProxy() {
 }
 
 function renderUiPanels() {
-  const { tunnel: showTunnel, envmap: showEnv, console: showCon } = state.uiPanels || {};
-  if (els.panelTunnel) els.panelTunnel.hidden = !showTunnel;
+  const { tunnel: showTunnel, envmap: showEnv, console: showCon, mobilebridge: showMb, tailscale: showTs } = state.uiPanels || {};
+  if (els.ch03) els.ch03.hidden = !showMb;
+  if (els.ch04) els.ch04.hidden = !showTs;
+  if (els.deckGrid) els.deckGrid.hidden = Boolean(showTunnel);
+  if (els.topoScroll) els.topoScroll.hidden = !showTunnel;
+  if (els.btnToggleIp) els.btnToggleIp.hidden = !showTunnel;
+  if (els.btnDiagnose) els.btnDiagnose.hidden = !showTunnel;
+  if (els.deckTitleEn) els.deckTitleEn.textContent = showTunnel ? 'TOPOLOGY & LAUNCH DECK' : 'LAUNCH DECK';
+  if (els.deckTitleCn) els.deckTitleCn.textContent = showTunnel ? `／ ${t('g.topoDeck')}` : `／ ${t('g.deck')}`;
   if (els.panelEnvmap) els.panelEnvmap.hidden = !showEnv;
   if (els.panelConsole) els.panelConsole.hidden = !showCon;
   if (els.chassis) els.chassis.dataset.hasConsole = String(Boolean(showCon));
 
-  const count = [showTunnel, showEnv, showCon].filter(Boolean).length;
-  if (els.modCountBadge) els.modCountBadge.textContent = `${count}/3`;
-  if (els.modPopCount) els.modPopCount.textContent = `${count} / 3`;
+  const count = [showMb, showTs, showTunnel, showEnv, showCon].filter(Boolean).length;
+  if (els.modCountBadge) els.modCountBadge.textContent = `${count}/5`;
+  if (els.modPopCount) els.modPopCount.textContent = `${count} / 5`;
 
   if (els.modulesPopover) {
     els.modulesPopover.querySelectorAll('input[data-panel]').forEach(inp => {
       inp.checked = Boolean(state.uiPanels[inp.dataset.panel]);
     });
-    const isCompact = !showTunnel && !showEnv && Boolean(showCon);
-    const isFull = Boolean(showTunnel) && Boolean(showEnv) && Boolean(showCon);
-    const isMinimal = !showTunnel && !showEnv && !showCon;
+    const isCompact = Boolean(showMb) && Boolean(showTs) && !showTunnel && !showEnv && Boolean(showCon);
+    const isFull = Boolean(showMb) && Boolean(showTs) && Boolean(showTunnel) && Boolean(showEnv) && Boolean(showCon);
+    const isMinimal = !showMb && !showTs && !showTunnel && !showEnv && !showCon;
     els.modulesPopover.querySelectorAll('button[data-preset]').forEach(btn => {
       const p = btn.dataset.preset;
       const active = (p === 'compact' && isCompact) || (p === 'full' && isFull) || (p === 'minimal' && isMinimal);
@@ -592,79 +670,622 @@ function renderProxyBridge() {
   els.pbMetaTest.textContent = `Test: ${state.pbLastTest || '—'}`;
 }
 
+function renderMobileBridge() {
+  if (!els.ch03) return;
+  const mc = state.mbConfig || {};
+  const ms = state.mbStatus || {};
+  const busy = state.mbBusy;
+  const running = Boolean(ms.running);
+  const port = ms.port || mc.port || 58470;
+  const cfgMode = mc.launchMode === 'launchagent' ? 'launchagent' : 'serve';
+  const prereqBad = ms.nodeDetected !== undefined && (!ms.nodeOk || !ms.scriptDetected);
+  const agentOffline = !running && Boolean(ms.agentInstalled);
+
+  if (busy) {
+    setState(els.ch03, 'scan');
+  } else if (prereqBad || agentOffline) {
+    setState(els.ch03, 'fail');
+  } else if (running) {
+    setState(els.ch03, 'ok');
+  } else {
+    setState(els.ch03, 'idle');
+  }
+
+  const modeLabel = cfgMode === 'launchagent' ? 'LaunchAgent' : 'serve';
+  if (busy === 'starting') {
+    els.mbStatusVal.textContent = t('mb.statusStarting', { mode: modeLabel, port });
+  } else if (busy === 'stopping') {
+    els.mbStatusVal.textContent = t('mb.statusStopping');
+  } else if (busy === 'restarting') {
+    els.mbStatusVal.textContent = t('mb.statusRestarting', { mode: modeLabel, port });
+  } else if (running) {
+    els.mbStatusVal.textContent = t('mb.statusRunning', { pid: ms.pid || '—', port });
+  } else if (agentOffline) {
+    els.mbStatusVal.textContent = t('mb.statusAgentDown', { port });
+  } else {
+    els.mbStatusVal.textContent = t('mb.statusStopped', { port });
+  }
+
+  if (running) {
+    els.mbModeBadge.hidden = false;
+    if (ms.launchType === 'launchagent') {
+      els.mbModeBadge.textContent = t('mb.badgeAgent');
+      els.mbModeBadge.className = 'badge-pill ext';
+    } else if (ms.source === 'external') {
+      els.mbModeBadge.textContent = t('mb.badgeExternal');
+      els.mbModeBadge.className = 'badge-pill warn';
+    } else {
+      els.mbModeBadge.textContent = t('mb.badgeServe');
+      els.mbModeBadge.className = 'badge-pill ok';
+    }
+    els.mbTunnelBadge.hidden = false;
+    if (ms.funnelUrl) {
+      els.mbTunnelBadge.textContent = t('mb.badgeTunnelOk');
+      els.mbTunnelBadge.className = `badge-pill ${ms.tunnelVerified ? 'ok' : 'warn'}`;
+    } else {
+      els.mbTunnelBadge.textContent = t('mb.badgeTunnelLan');
+      els.mbTunnelBadge.className = 'badge-pill';
+    }
+  } else {
+    els.mbModeBadge.hidden = false;
+    els.mbModeBadge.textContent = t(cfgMode === 'launchagent' ? 'mb.badgeCfgAgent' : 'mb.badgeCfgServe');
+    els.mbModeBadge.className = 'badge-pill';
+    els.mbTunnelBadge.hidden = true;
+  }
+
+  const canStop = running || Boolean(ms.agentInstalled);
+  els.btnMbToggle.disabled = Boolean(busy);
+  if (busy === 'starting') {
+    els.btnMbToggle.textContent = t('mb.starting');
+    els.btnMbToggle.className = 'btn-copy';
+  } else if (busy === 'stopping') {
+    els.btnMbToggle.textContent = t('mb.stopping');
+    els.btnMbToggle.className = 'btn-copy';
+  } else if (busy === 'restarting') {
+    els.btnMbToggle.textContent = t('mb.restarting');
+    els.btnMbToggle.className = 'btn-copy';
+  } else if (canStop) {
+    els.btnMbToggle.textContent = t('mb.stop');
+    els.btnMbToggle.className = 'btn-copy btn-danger';
+  } else {
+    els.btnMbToggle.textContent = t('mb.start');
+    els.btnMbToggle.className = 'btn-copy btn-primary';
+  }
+
+  els.btnMbRestart.hidden = !running;
+  els.btnMbRestart.disabled = Boolean(busy);
+  els.btnMbDoctor.disabled = Boolean(busy);
+  els.btnMbDoctor.textContent = t(busy === 'doctor' ? 'mb.checking' : 'mb.doctor');
+  els.btnMbConfig.disabled = Boolean(busy);
+
+  if (ms.nodeDetected === false) {
+    els.mbMetaVer.textContent = t('mb.metaNodeMissing');
+    els.mbMetaVer.className = 'warn';
+  } else if (ms.nodeDetected && !ms.nodeOk) {
+    els.mbMetaVer.textContent = t('mb.metaNodeTooOld', { ver: ms.nodeVersion || '?' });
+    els.mbMetaVer.className = 'warn';
+  } else if (ms.scriptDetected === false) {
+    els.mbMetaVer.textContent = t('mb.metaScriptMissing');
+    els.mbMetaVer.className = 'warn';
+  } else {
+    els.mbMetaVer.textContent = t('mb.metaVerFound', {
+      ver: ms.version ? `v${ms.version}` : 'ready',
+      node: ms.nodeVersion || '22+',
+    });
+    els.mbMetaVer.className = '';
+  }
+
+  if (running) {
+    if (ms.funnelUrl) {
+      let hostShort = ms.funnelUrl;
+      try { hostShort = new URL(ms.funnelUrl).host; } catch { /* keep raw */ }
+      els.mbMetaNet.textContent = t('mb.metaNetOnline', { port, tunnel: hostShort });
+      els.mbMetaNet.className = ms.tunnelVerified ? 'strict-ok' : '';
+    } else {
+      els.mbMetaNet.textContent = t('mb.metaNetLanOnly', { lan: ms.lanUrl || `:${port}` });
+      els.mbMetaNet.className = '';
+    }
+  } else {
+    els.mbMetaNet.textContent = t('mb.metaNetIdle');
+    els.mbMetaNet.className = '';
+  }
+
+  let guardText;
+  if (running) {
+    if (ms.launchType === 'launchagent') {
+      guardText = t('mb.metaGuardAgent');
+    } else {
+      guardText = t(ms.allowSleepActive ? 'mb.metaGuardAllowSleep' : 'mb.metaGuardPreventSleep');
+    }
+    if (ms.configMismatch) {
+      guardText += t('mb.cfgMismatch');
+      els.mbMetaGuard.className = 'warn';
+    } else {
+      els.mbMetaGuard.className = '';
+    }
+  } else {
+    guardText = t('mb.metaGuardIdle');
+    els.mbMetaGuard.className = '';
+  }
+  els.mbMetaGuard.textContent = guardText;
+}
+
+function renderTailscale() {
+  if (!els.ch04) return;
+  const tc = state.tsConfig || {};
+  const ts = state.tsStatus || {};
+  const busy = state.tsBusy;
+  const running = Boolean(ts.running);
+  const guiRunning = Boolean(ts.guiRunning);
+  const activeMode = ts.mode || null;
+  const cfgMode = tc.mode === 'cli' ? 'cli' : 'gui';
+  const hasBin = Boolean(ts.cliDetected || ts.guiDetected || tc.cliPath || tc.guiPath);
+  const needsLogin = ts.backendState === 'NeedsLogin';
+
+  if (busy || ts.backendState === 'Starting') {
+    setState(els.ch04, 'scan');
+  } else if (!hasBin || needsLogin || ts.configMismatch || state.tsLastTestOk === false) {
+    setState(els.ch04, 'fail');
+  } else if (running) {
+    setState(els.ch04, 'ok');
+  } else {
+    setState(els.ch04, 'idle');
+  }
+
+  if (busy === 'starting') {
+    els.tsStatusVal.textContent = t('ts.statusStarting', { mode: cfgMode.toUpperCase() });
+  } else if (busy === 'stopping') {
+    els.tsStatusVal.textContent = t('ts.statusStopping');
+  } else if (needsLogin) {
+    els.tsStatusVal.textContent = t('ts.statusNeedsLogin');
+  } else if (running) {
+    els.tsStatusVal.textContent = t('ts.statusRunning', { ip: ts.ipv4 || ts.dnsName || 'Tailnet' });
+  } else {
+    els.tsStatusVal.textContent = t('ts.statusStopped');
+  }
+
+  if (running || guiRunning) {
+    const shownMode = activeMode || cfgMode;
+    els.tsModeBadge.hidden = false;
+    els.tsModeBadge.textContent = shownMode.toUpperCase();
+    els.tsModeBadge.className = `badge-pill ${shownMode === 'cli' ? 'warn' : 'ok'}`;
+    els.tsSourceBadge.hidden = false;
+    els.tsSourceBadge.textContent = t(ts.source === 'managed' ? 'ts.sourceManaged' : 'ts.sourceExternal');
+    els.tsSourceBadge.className = `badge-pill ${ts.source === 'managed' ? 'ok' : 'ext'}`;
+  } else {
+    els.tsModeBadge.hidden = false;
+    els.tsModeBadge.textContent = `CFG:${cfgMode.toUpperCase()}`;
+    els.tsModeBadge.className = 'badge-pill';
+    els.tsSourceBadge.hidden = true;
+  }
+
+  const canStop = running || guiRunning;
+  els.btnTsToggle.disabled = Boolean(busy);
+  if (busy === 'starting') {
+    els.btnTsToggle.textContent = t('ts.starting');
+    els.btnTsToggle.className = 'btn-copy';
+  } else if (busy === 'stopping') {
+    els.btnTsToggle.textContent = t('ts.stopping');
+    els.btnTsToggle.className = 'btn-copy';
+  } else if (canStop) {
+    els.btnTsToggle.textContent = t('ts.stop');
+    els.btnTsToggle.className = 'btn-copy btn-danger';
+  } else {
+    els.btnTsToggle.textContent = t('ts.start');
+    els.btnTsToggle.className = 'btn-copy btn-primary';
+  }
+
+  els.btnTsTest.disabled = Boolean(busy);
+  els.btnTsTest.textContent = t(busy === 'testing' ? 'ts.testing' : 'ts.test');
+
+  const isCliMode = cfgMode === 'cli' || (running && activeMode === 'cli' && !guiRunning);
+  els.btnTsOpenUi.disabled = isCliMode || Boolean(busy);
+  els.btnTsOpenUi.title = t(isCliMode ? 'ts.tipCliMode' : 'ts.tipOpenUi');
+  els.btnTsConfig.disabled = Boolean(busy);
+
+  if (ts.version) {
+    els.tsMetaVer.textContent = t(ts.versionWarning ? 'ts.metaVerMismatch' : 'ts.metaVerFound', { ver: ts.version });
+    els.tsMetaVer.className = ts.versionWarning ? 'warn' : '';
+  } else if (hasBin) {
+    els.tsMetaVer.textContent = 'Tailscale';
+    els.tsMetaVer.className = '';
+  } else {
+    els.tsMetaVer.textContent = t('ts.metaVerMissing');
+    els.tsMetaVer.className = 'warn';
+  }
+
+  if (running) {
+    let netText = t('ts.metaNetOnline', {
+      dns: ts.dnsName || ts.ipv4 || 'Tailnet',
+      n: ts.onlinePeerCount || 0,
+    });
+    if (ts.configMismatch) {
+      netText += t('ts.cfgMismatch');
+      els.tsMetaNet.className = 'warn';
+    } else {
+      els.tsMetaNet.className = '';
+    }
+    els.tsMetaNet.textContent = netText;
+  } else {
+    els.tsMetaNet.textContent = t('ts.metaNetOffline');
+    els.tsMetaNet.className = '';
+  }
+
+  const sv = ts.serve || {};
+  if (sv.active && sv.url) {
+    els.tsMetaServe.textContent = t('ts.metaServeOn', {
+      url: sv.url.replace(/^https:\/\//, ''),
+      port: sv.targetPort || tc.servePort || 58470,
+    });
+    els.tsMetaServe.className = 'strict-ok';
+  } else {
+    els.tsMetaServe.textContent = t('ts.metaServeOff');
+    els.tsMetaServe.className = '';
+  }
+
+  els.tsMetaTest.textContent = `Test: ${state.tsLastTest || '—'}`;
+}
+
+function wireStrokeColor(tone) {
+  if (tone === 'live') return 'var(--green)';
+  if (tone === 'scan') return 'var(--amber)';
+  if (tone === 'dead') return 'var(--red)';
+  return 'var(--ink-faint)';
+}
+
+function addTopoCurve(svg, d, tone, opts = {}) {
+  const color = wireStrokeColor(tone);
+  const base = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  base.setAttribute('d', d);
+  base.setAttribute('class', 'topo-wire-base');
+  base.setAttribute('stroke', color);
+  base.setAttribute('stroke-width', opts.width || '1.8');
+  base.setAttribute('opacity', tone === 'idle' ? '0.35' : (tone === 'dead' ? '0.68' : '0.42'));
+  if (tone === 'idle' || opts.dashed) {
+    base.setAttribute('stroke-dasharray', '5 5');
+  }
+  if (opts.arrow !== false) {
+    base.setAttribute('marker-end', `url(#topo-arrow-${tone})`);
+  }
+  svg.appendChild(base);
+
+  if (tone === 'live' || tone === 'scan') {
+    const flow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    flow.setAttribute('d', d);
+    flow.setAttribute('class', tone === 'scan' ? 'topo-wire-scan' : 'topo-wire-flow');
+    flow.setAttribute('stroke', color);
+    flow.setAttribute('stroke-width', opts.width || '2');
+    flow.setAttribute('opacity', '0.92');
+    svg.appendChild(flow);
+  }
+}
+
+function topoBezierH(x1, y1, x2, y2) {
+  const dx = Math.max(22, Math.abs(x2 - x1) * 0.48);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+let topoWireRaf = null;
+function scheduleDrawTopologyWires() {
+  if (!state.uiPanels || !state.uiPanels.tunnel) return;
+  if (topoWireRaf !== null) cancelAnimationFrame(topoWireRaf);
+  topoWireRaf = requestAnimationFrame(() => {
+    topoWireRaf = null;
+    drawTopologyWires();
+  });
+}
+
+function drawTopologyWires() {
+  if (!state.uiPanels || !state.uiPanels.tunnel) return;
+  const canvas = els.topoCanvas;
+  const svg = els.topoWires;
+  if (!canvas || !svg) return;
+
+  for (const child of [...svg.children]) {
+    if (child.tagName.toLowerCase() !== 'defs') child.remove();
+  }
+
+  const cRect = canvas.getBoundingClientRect();
+  if (!cRect.width || !cRect.height) return;
+
+  const rel = el => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return null;
+    return {
+      left: r.left - cRect.left,
+      right: r.right - cRect.left,
+      top: r.top - cRect.top,
+      bottom: r.bottom - cRect.top,
+      cx: (r.left + r.right) / 2 - cRect.left,
+      cy: (r.top + r.bottom) / 2 - cRect.top,
+    };
+  };
+
+  const localBox = rel(els.nodeLocal);
+  const ch01Box = rel(els.nodeProxy);
+  const ch02Box = rel(els.nodeProxyBridge);
+  const ch03Box = rel(els.nodeMobileBridge);
+  const vpsBox = rel(els.nodeVps);
+  const ch04Box = rel(els.nodeTailscale);
+  const phoneBox = rel(els.nodePhone);
+  if (!localBox || !ch01Box || !ch02Box || !ch03Box || !vpsBox || !ch04Box || !phoneBox) return;
+
+  const pbRunning = Boolean(state.pbStatus && state.pbStatus.running);
+  const ch01Ok = Boolean(state.best) && !state.probing;
+  const ch01Busy = Boolean(state.probing || state.diagnosing || state.mihomoBusy === 'starting' || state.mihomoBusy === 'restarting');
+  const pbBusy = Boolean(state.pbBusy);
+  const mbRunning = Boolean(state.mbStatus && state.mbStatus.running);
+  const mbBusy = Boolean(state.mbBusy);
+  const mbTunnelOk = mbRunning && Boolean(state.mbStatus && state.mbStatus.tunnelVerified);
+  const tsRunning = Boolean(state.tsStatus && state.tsStatus.running);
+  const tsBusy = Boolean(state.tsBusy);
+
+  // 1. Outbound: Each App card right edge -> CH02 ProxyBridge left edge
+  const appCards = [...(els.topoAppList ? els.topoAppList.querySelectorAll('.app-card[data-app-id]') : [])];
+  let mobileSrcBox = null;
+  appCards.forEach((el, idx) => {
+    const app = state.apps.find(a => a.id === el.dataset.appId);
+    const box = rel(el);
+    if (!box || !app) return;
+    if (/antigravity/i.test(app.name || '') || /antigravity/i.test(app.path || '')) {
+      mobileSrcBox = box;
+    }
+
+    const st = appStatus(app.id);
+    const cs = cardState(app.id);
+    const isCli = app.kind === 'cli';
+    const running = st.running || [];
+    const sessions = st.sessions || [];
+    const isLaunched = !isCli && st.launchedPid && running.some(r => r.pid === st.launchedPid);
+    const isActive = isLaunched || (isCli && sessions.length > 0);
+    const isStale = !isCli && !isLaunched && running.length > 0;
+    const isMissing = st.exists === false;
+
+    let tone = 'idle';
+    if (cs.busy || (isActive && (state.diagnosing || pbBusy))) tone = 'scan';
+    else if (isStale || isMissing) tone = 'dead';
+    else if (isActive) {
+      if (!pbRunning) tone = 'idle';
+      else tone = ch01Ok ? 'live' : 'dead';
+    }
+
+    const spreadY = ch02Box.cy + (idx - (appCards.length - 1) / 2) * 7;
+    addTopoCurve(svg, topoBezierH(box.right, box.cy, ch02Box.left - 3, spreadY), tone);
+  });
+
+  // 2. CH02 ProxyBridge top edge -> CH01 Mihomo bottom edge
+  let ch02ToCh01Tone = 'idle';
+  if (pbBusy || (pbRunning && ch01Busy)) ch02ToCh01Tone = 'scan';
+  else if (pbRunning) ch02ToCh01Tone = ch01Ok ? 'live' : 'dead';
+  addTopoCurve(svg, `M ${ch02Box.cx} ${ch02Box.top} L ${ch01Box.cx} ${ch01Box.bottom + 4}`, ch02ToCh01Tone, { width: '2' });
+
+  // 3. CH01 -> VPS
+  const ch01State = els.nodeProxy ? els.nodeProxy.dataset.state : 'idle';
+  const ch01ToVpsTone = ch01State === 'scan' || state.diagnosing ? 'scan' : (ch01State === 'live' ? 'live' : (ch01State === 'dead' ? 'dead' : 'idle'));
+  addTopoCurve(svg, topoBezierH(ch01Box.right, ch01Box.cy, vpsBox.left - 3, vpsBox.cy), ch01ToVpsTone, { width: '2.2' });
+
+  // 4. VPS -> 4 diagnostic lanes
+  const laneEls = [els.laneGoogle, els.laneGithub, els.laneCloudflare, els.laneOpenai].filter(Boolean);
+  laneEls.forEach((laneEl, idx) => {
+    const box = rel(laneEl);
+    if (!box) return;
+    const st = laneEl.dataset.state;
+    const tone = st === 'scan' || state.diagnosing ? 'scan' : (st === 'open' ? 'live' : (st === 'blocked' ? 'dead' : 'idle'));
+    const startY = vpsBox.cy + (idx - (laneEls.length - 1) / 2) * 5;
+    addTopoCurve(svg, topoBezierH(vpsBox.right, startY, box.left - 3, box.cy), tone);
+  });
+
+  // 5. Lower chain: Antigravity left edge -> curve inside LOCAL left gutter -> under cards -> CH03 Mobile Bridge left edge
+  const fallbackBox = appCards.length ? rel(appCards[appCards.length - 1]) : localBox;
+  const src = mobileSrcBox || fallbackBox || localBox;
+  const gutterX = localBox.left + 10;
+  const underY = localBox.bottom - 14;
+  const lowerInTone = mbBusy ? 'scan' : (mbRunning ? 'live' : (els.nodeMobileBridge?.dataset.state === 'dead' ? 'dead' : 'idle'));
+  const lowerPath = [
+    `M ${src.left} ${src.cy}`,
+    `C ${gutterX} ${src.cy}, ${gutterX} ${src.cy + 14}, ${gutterX} ${Math.min(underY - 12, src.cy + 26)}`,
+    `L ${gutterX} ${underY - 12}`,
+    `Q ${gutterX} ${underY}, ${gutterX + 16} ${underY}`,
+    `L ${localBox.right - 14} ${underY}`,
+    `C ${localBox.right + 16} ${underY}, ${ch03Box.left - 22} ${ch03Box.cy}, ${ch03Box.left - 3} ${ch03Box.cy}`,
+  ].join(' ');
+  addTopoCurve(svg, lowerPath, lowerInTone, { width: '2' });
+
+  // 6. CH03 -> CH04 -> Mobile Phone
+  const midTone = (mbBusy || tsBusy)
+    ? 'scan'
+    : (!mbRunning ? 'idle' : (tsRunning ? 'live' : (mbTunnelOk ? 'scan' : 'idle')));
+  addTopoCurve(svg, topoBezierH(ch03Box.right, ch03Box.cy, ch04Box.left - 3, ch04Box.cy), midTone, { width: '2' });
+  addTopoCurve(svg, topoBezierH(ch04Box.right, ch04Box.cy, phoneBox.left - 3, phoneBox.cy), midTone, { width: '2' });
+}
+
 function renderTunnel() {
-  const b = state.best;
-  const isMihomo = state.proxyMode === 'mihomo';
-  const mPort = (state.mihomoStatus && state.mihomoStatus.port) || (state.mihomoConfig && state.mihomoConfig.port) || 7890;
-  const mRunning = Boolean(state.mihomoStatus && state.mihomoStatus.running);
-
-  tunnel.classList.toggle('scanning', state.probing || state.diagnosing || state.mihomoBusy === 'starting' || state.mihomoBusy === 'restarting');
-  tunnel.classList.toggle('live', Boolean(b) && !state.probing);
-  setState(els.nodeLocal, state.probing ? 'scan' : 'live');
-
   if (els.btnToggleIp) {
     els.btnToggleIp.innerHTML = state.ipMasked ? EYE_ICONS.hide : EYE_ICONS.show;
     els.btnToggleIp.classList.toggle('on', !state.ipMasked);
   }
+  if (!state.uiPanels || !state.uiPanels.tunnel) return;
 
-  if (state.ipInfo && state.ipInfo.direct) {
-    const d = state.ipInfo.direct;
-    const ipStr = state.ipMasked ? maskIp(d.ip) : d.ip;
-    els.localIpReadout.textContent = `${ipStr} · ${d.city || d.country || ''}`;
-  } else {
-    els.localIpReadout.textContent = '127.0.0.1';
+  const b = state.best;
+  const isMihomo = state.proxyMode === 'mihomo';
+  const mPort = (state.mihomoStatus && state.mihomoStatus.port) || (state.mihomoConfig && state.mihomoConfig.port) || 7890;
+  const mRunning = Boolean(state.mihomoStatus && state.mihomoStatus.running);
+  const scanning = state.probing || state.diagnosing || state.mihomoBusy === 'starting' || state.mihomoBusy === 'restarting';
+
+  setState(els.nodeLocal, state.probing ? 'scan' : 'live');
+  if (els.localIpReadout) {
+    if (state.ipInfo && state.ipInfo.direct) {
+      const d = state.ipInfo.direct;
+      const ipStr = state.ipMasked ? maskIp(d.ip) : d.ip;
+      els.localIpReadout.textContent = `${ipStr} · ${d.city || d.country || ''}`;
+    } else {
+      els.localIpReadout.textContent = '127.0.0.1';
+    }
   }
 
+  // CH01 node
+  if (els.topoCh01Title) {
+    els.topoCh01Title.textContent = isMihomo ? 'CH01 MIHOMO' : 'CH01 PROXY';
+  }
   if (!b) {
     if (isMihomo) {
       const broken = mRunning && !state.probing && state.lockedReason === 'unreachable';
       setState(els.nodeProxy, (state.probing || state.mihomoBusy === 'starting') ? 'scan' : (broken ? 'dead' : 'idle'));
-      els.proxyReadout.textContent = `:${mPort}`;
-      els.proxyKindReadout.textContent = (state.probing || state.mihomoBusy === 'starting')
-        ? t('node.proxyIdle')
-        : (broken ? t('mihomo.nodeBlocked') : t('mihomo.nodeWaiting'));
+      if (els.proxyReadout) els.proxyReadout.textContent = `:${mPort}`;
+      if (els.proxyKindReadout) {
+        els.proxyKindReadout.textContent = (state.probing || state.mihomoBusy === 'starting')
+          ? t('node.proxyIdle')
+          : (broken ? t('mihomo.nodeBlocked') : t('mihomo.nodeWaiting'));
+      }
     } else {
       setState(els.nodeProxy, state.probing ? 'scan' : 'dead');
-      els.proxyKindReadout.textContent = state.probing ? t('node.proxyIdle') : '—';
-      if (!state.probing) els.proxyReadout.textContent = ':—';
+      if (els.proxyKindReadout) els.proxyKindReadout.textContent = state.probing ? t('node.proxyIdle') : '—';
+      if (els.proxyReadout && !state.probing) els.proxyReadout.textContent = ':—';
     }
-    setState(els.laneGoogle, 'idle');
-    setState(els.laneGithub, 'idle');
-    setState(els.laneCloudflare, 'idle');
-    setState(els.laneOpenai, 'idle');
-    if (els.rttGoogle) els.rttGoogle.textContent = '—';
-    if (els.rttGithub) els.rttGithub.textContent = '—';
-    if (els.rttCloudflare) els.rttCloudflare.textContent = '—';
-    if (els.rttOpenai) els.rttOpenai.textContent = '—';
-    return;
-  }
-
-  setState(els.nodeProxy, 'live');
-  els.proxyReadout.textContent = `:${b.port}`;
-
-  if (state.ipInfo && state.ipInfo.proxy) {
-    const p = state.ipInfo.proxy;
-    const ipStr = state.ipMasked ? maskIp(p.ip) : p.ip;
-    els.proxyKindReadout.textContent = `${b.kind.toUpperCase()} · ${ipStr} (${p.country || ''})`;
   } else {
-    els.proxyKindReadout.textContent = b.kind.toUpperCase();
+    setState(els.nodeProxy, scanning ? 'scan' : 'live');
+    if (els.proxyReadout) els.proxyReadout.textContent = `:${b.port}`;
+    if (els.proxyKindReadout) els.proxyKindReadout.textContent = b.kind.toUpperCase();
   }
 
-  setState(els.laneGoogle, 'open');
-  setState(els.laneGithub, 'open');
-  setState(els.laneCloudflare, 'open');
-  setState(els.laneOpenai, b.secondaryOk ? 'open' : 'blocked');
-
-  if (state.pings && state.pings.length) {
-    const byId = Object.fromEntries(state.pings.map(x => [x.id, x]));
-    if (byId.google && els.rttGoogle) els.rttGoogle.textContent = byId.google.ok ? `${byId.google.rtt}ms` : 'FAIL';
-    if (byId.github && els.rttGithub) els.rttGithub.textContent = byId.github.ok ? `${byId.github.rtt}ms` : 'FAIL';
-    if (byId.cloudflare && els.rttCloudflare) els.rttCloudflare.textContent = byId.cloudflare.ok ? `${byId.cloudflare.rtt}ms` : 'FAIL';
-    if (byId.openai && els.rttOpenai) {
-      els.rttOpenai.textContent = byId.openai.ok ? `${byId.openai.rtt}ms` : 'FAIL';
-      setState(els.laneOpenai, byId.openai.ok ? 'open' : 'blocked');
+  // CH02 ProxyBridge node
+  const ps = state.pbStatus || {};
+  const pc = state.pbConfig || {};
+  const pbRunning = Boolean(ps.running);
+  const pbMode = (ps.mode || pc.mode || 'gui').toUpperCase();
+  const pbExtBad = Boolean(ps.extension && !ps.extension.ok && ps.extension.state !== 'unknown');
+  const pbState = state.pbBusy ? 'scan' : (pbExtBad || ps.configMismatch || state.pbLastTestOk === false ? 'dead' : (pbRunning ? (b ? 'live' : 'dead') : 'idle'));
+  setState(els.nodeProxyBridge, pbState);
+  if (els.topoPbMode) els.topoPbMode.textContent = pbMode;
+  if (els.topoPbSub) {
+    if (pbRunning) {
+      els.topoPbSub.textContent = b ? t('topo.pbForward', { mode: pbMode }) : t('topo.pbUpstreamDown');
+    } else {
+      els.topoPbSub.textContent = t('topo.pbIdle');
     }
   }
+
+  // CH03 Mobile Bridge node
+  const ms = state.mbStatus || {};
+  const mc = state.mbConfig || {};
+  const mbRunning = Boolean(ms.running);
+  const mbPort = ms.port || mc.port || 58470;
+  const mbBad = Boolean(ms.nodeMissing || ms.scriptMissing || (ms.agentInstalled && !mbRunning));
+  const mbState = state.mbBusy ? 'scan' : (mbBad ? 'dead' : (mbRunning ? 'live' : 'idle'));
+  setState(els.nodeMobileBridge, mbState);
+  if (els.topoMbPort) els.topoMbPort.textContent = `:${mbPort}`;
+  if (els.topoMbSub) {
+    if (mbRunning) {
+      const modeText = ms.launchType === 'launchagent' ? t('mb.badgeAgent') : t('mb.badgeServe');
+      const tunText = ms.tunnelVerified ? t('mb.badgeTunnelOk') : t('mb.badgeTunnelLan');
+      els.topoMbSub.textContent = `${modeText} · ${tunText}`;
+    } else {
+      els.topoMbSub.textContent = t('topo.mbIdle');
+    }
+  }
+
+  // VPS node
+  if (!b) {
+    setState(els.nodeVps, scanning ? 'scan' : (mRunning && state.lockedReason === 'unreachable' ? 'dead' : 'idle'));
+    if (els.topoVpsCountry) els.topoVpsCountry.textContent = '—';
+    if (els.topoVpsIp) els.topoVpsIp.textContent = '—';
+    if (els.topoVpsSub) {
+      els.topoVpsSub.textContent = state.diagnosing
+        ? t('topo.vpsScanning')
+        : (isMihomo && !mRunning ? t('topo.vpsBlocked') : t('topo.vpsWaiting'));
+    }
+  } else {
+    setState(els.nodeVps, state.diagnosing ? 'scan' : 'live');
+    if (state.ipInfo && state.ipInfo.proxy) {
+      const p = state.ipInfo.proxy;
+      if (els.topoVpsCountry) els.topoVpsCountry.textContent = p.countryCode || p.country || 'EXIT';
+      if (els.topoVpsIp) els.topoVpsIp.textContent = state.ipMasked ? maskIp(p.ip) : p.ip;
+      if (els.topoVpsSub) els.topoVpsSub.textContent = state.diagnosing ? t('topo.vpsScanning') : (p.country || t('topo.vpsOnline'));
+    } else {
+      if (els.topoVpsCountry) els.topoVpsCountry.textContent = b.kind.toUpperCase();
+      if (els.topoVpsIp) els.topoVpsIp.textContent = `:${b.port}`;
+      if (els.topoVpsSub) els.topoVpsSub.textContent = state.diagnosing ? t('topo.vpsScanning') : t('topo.vpsOnline');
+    }
+  }
+
+  // CH04 Tailscale / Tunnel node
+  const ts = state.tsStatus || {};
+  const tsRunning = Boolean(ts.running);
+  const tsServe = ts.serve || {};
+  const cfFallback = mbRunning && Boolean(ms.tunnelVerified);
+  const tsState = state.tsBusy ? 'scan' : (ts.needsLogin ? 'dead' : (tsRunning ? 'live' : (cfFallback ? 'scan' : 'idle')));
+  setState(els.nodeTailscale, tsState);
+  if (els.topoTsTag) {
+    els.topoTsTag.textContent = tsRunning
+      ? (tsServe.active ? `:${tsServe.httpsPort || 443}` : 'P2P')
+      : (cfFallback ? 'CF' : 'CH04');
+  }
+  if (els.topoTsSub) {
+    if (tsRunning) {
+      els.topoTsSub.textContent = tsServe.active
+        ? t('topo.tsServe', { https: tsServe.httpsPort || 443, target: tsServe.targetPort || mbPort })
+        : t('topo.tsConnected');
+    } else if (cfFallback) {
+      els.topoTsSub.textContent = t('topo.tsFallbackCf');
+    } else {
+      els.topoTsSub.textContent = t('topo.tsIdle');
+    }
+  }
+
+  // 4 single-column TLS lanes
+  const laneEntries = [
+    ['google', els.laneGoogle, els.rttGoogle],
+    ['github', els.laneGithub, els.rttGithub],
+    ['cloudflare', els.laneCloudflare, els.rttCloudflare],
+    ['openai', els.laneOpenai, els.rttOpenai],
+  ];
+  const byId = state.pings && state.pings.length ? Object.fromEntries(state.pings.map(x => [x.id, x])) : {};
+  for (const [id, laneEl, rttEl] of laneEntries) {
+    if (state.diagnosing) {
+      setState(laneEl, 'scan');
+      if (rttEl) rttEl.textContent = '…';
+    } else if (!b) {
+      setState(laneEl, 'idle');
+      if (rttEl) rttEl.textContent = '—';
+    } else if (byId[id]) {
+      setState(laneEl, byId[id].ok ? 'open' : 'blocked');
+      if (rttEl) rttEl.textContent = byId[id].ok ? `${byId[id].rtt}ms` : 'FAIL';
+    } else {
+      const open = id === 'openai' ? Boolean(b.secondaryOk) : true;
+      setState(laneEl, open ? 'open' : 'blocked');
+      if (rttEl) rttEl.textContent = '—';
+    }
+  }
+
+  // Mobile Phone node
+  const peers = Array.isArray(ts.peers) ? ts.peers : [];
+  const onlinePeer = peers.find(p => p.online) || peers[0] || null;
+  const phoneReachable = mbRunning && (tsRunning || cfFallback);
+  setState(els.nodePhone, phoneReachable ? 'live' : 'idle');
+  if (els.topoPhoneRtt) {
+    if (!phoneReachable) {
+      els.topoPhoneRtt.textContent = t('topo.phoneOffline');
+    } else if (tsRunning) {
+      const rttMatch = state.tsLastTest && state.tsLastTest.match(/(\d+\s*ms)/i);
+      els.topoPhoneRtt.textContent = rttMatch ? rttMatch[1].replace(/\s+/g, '') : 'ON';
+    } else {
+      els.topoPhoneRtt.textContent = 'HTTPS';
+    }
+  }
+  if (els.topoPhoneSub) {
+    if (phoneReachable && tsRunning) {
+      els.topoPhoneSub.textContent = t('topo.phonePeer', { peer: (onlinePeer && onlinePeer.name) || ts.dnsName || 'Tailnet' });
+    } else if (phoneReachable) {
+      els.topoPhoneSub.textContent = t('topo.phoneTunnel');
+    } else if (mbRunning) {
+      els.topoPhoneSub.textContent = t('topo.phoneLan');
+    } else {
+      els.topoPhoneSub.textContent = t('topo.phoneIdle');
+    }
+  }
+
+  scheduleDrawTopologyWires();
 }
 
 function buildAppTags(app) {
@@ -690,8 +1311,231 @@ function buildAppTags(app) {
   return tags;
 }
 
+function openAppDetailModal(appId) {
+  state.detailAppId = appId;
+  renderDeck();
+  renderAppDetailModal();
+  if (state.activeAppId !== appId) selectApp(appId);
+}
+
+function closeAppDetailModal() {
+  if (!state.detailAppId) return;
+  state.detailAppId = null;
+  if (els.appDetailModal) els.appDetailModal.hidden = true;
+  renderDeck();
+}
+
+function renderAppDetailModal() {
+  if (!els.appDetailModal || !els.appDetailCard) return;
+  const app = state.apps.find(a => a.id === state.detailAppId);
+  if (!app) {
+    state.detailAppId = null;
+    els.appDetailModal.hidden = true;
+    return;
+  }
+
+  els.appDetailModal.hidden = false;
+  els.appDetailCard.replaceChildren();
+
+  const st = appStatus(app.id);
+  const cs = cardState(app.id);
+  const isCli = app.kind === 'cli';
+  const running = st.running || [];
+  const sessions = st.sessions || [];
+  const isLaunchedDesktop = !isCli && st.launchedPid && running.some(r => r.pid === st.launchedPid);
+  const isStale = !isCli && !isLaunchedDesktop && running.length > 0;
+  const isMissing = st.exists === false;
+
+  // Header
+  const head = document.createElement('div');
+  head.className = 'modal-head';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'card-head';
+  titleWrap.style.flex = '1';
+  titleWrap.style.minWidth = '0';
+
+  const lamp = document.createElement('i');
+  lamp.className = 'card-lamp';
+  if (cs.busy) lamp.dataset.state = 'launching';
+  else if (isMissing) lamp.dataset.state = 'missing';
+  else if (isLaunchedDesktop || (isCli && sessions.length > 0)) lamp.dataset.state = 'ok';
+  else if (isStale) lamp.dataset.state = 'stale';
+  else lamp.dataset.state = 'idle';
+
+  const title = document.createElement('h2');
+  title.className = 'modal-title';
+  title.id = 'detailModalTitle';
+  title.style.overflow = 'hidden';
+  title.style.textOverflow = 'ellipsis';
+  title.style.whiteSpace = 'nowrap';
+  title.textContent = app.name;
+
+  const badge = document.createElement('span');
+  badge.className = 'card-badge';
+  badge.textContent = isCli ? 'CLI' : 'APP';
+
+  titleWrap.append(lamp, title, badge);
+
+  const headActs = document.createElement('div');
+  headActs.style.display = 'flex';
+  headActs.style.gap = '6px';
+  headActs.style.flexShrink = '0';
+
+  const editBtn = document.createElement('button');
+  editBtn.type = 'button';
+  editBtn.className = 'btn-copy';
+  editBtn.textContent = t('app.edit');
+  editBtn.addEventListener('click', () => {
+    closeAppDetailModal();
+    openAppModal(app);
+  });
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'btn-copy';
+  closeBtn.setAttribute('aria-label', 'Close');
+  closeBtn.textContent = '×';
+  closeBtn.addEventListener('click', closeAppDetailModal);
+
+  headActs.append(editBtn, closeBtn);
+  head.append(titleWrap, headActs);
+
+  // Path
+  const pathBlock = document.createElement('div');
+  pathBlock.className = 'field';
+  const pathLbl = document.createElement('span');
+  pathLbl.className = 'field-label';
+  pathLbl.textContent = t('detail.pathLabel');
+  const pathVal = document.createElement('div');
+  pathVal.className = 'detail-path mono';
+  pathVal.textContent = app.path;
+  pathBlock.append(pathLbl, pathVal);
+
+  // Tags
+  const tagsEl = document.createElement('div');
+  tagsEl.className = 'card-tags';
+  for (const tg of buildAppTags(app)) {
+    const chip = document.createElement('span');
+    chip.className = 'card-tag' + (tg.cls ? ` ${tg.cls}` : '');
+    chip.textContent = tg.text;
+    tagsEl.appendChild(chip);
+  }
+
+  // Status line
+  const statusEl = document.createElement('div');
+  statusEl.className = 'card-status mono';
+  if (cs.busy) {
+    statusEl.dataset.tone = 'scan';
+    statusEl.textContent = cs.stage || t('bar.spawning');
+  } else if (isMissing) {
+    statusEl.dataset.tone = 'fail';
+    statusEl.textContent = t('card.statusMissing');
+  } else if (isLaunchedDesktop) {
+    statusEl.dataset.tone = 'ok';
+    statusEl.textContent = t('card.statusLaunched', { pid: st.launchedPid });
+  } else if (isStale) {
+    statusEl.dataset.tone = 'stale';
+    statusEl.textContent = t('card.statusStale', { pids: running.map(r => r.pid).join(', ') });
+  } else if (cs.error) {
+    statusEl.dataset.tone = 'fail';
+    statusEl.textContent = cs.error;
+  } else if (isCli) {
+    if (sessions.length > 0) {
+      statusEl.dataset.tone = 'ok';
+      statusEl.textContent = t('card.statusCliActive', { n: sessions.length, pids: sessions.map(r => r.pid).join(', ') });
+    } else {
+      statusEl.dataset.tone = 'idle';
+      statusEl.textContent = t('card.statusCliIdle');
+    }
+  } else {
+    statusEl.dataset.tone = 'idle';
+    statusEl.textContent = t('card.statusClean');
+  }
+
+  // Actions
+  const actionsEl = document.createElement('div');
+  actionsEl.className = 'card-actions detail-foot';
+
+  if (cs.busy) {
+    const busyBtn = document.createElement('button');
+    busyBtn.type = 'button';
+    busyBtn.className = 'card-btn launching';
+    busyBtn.disabled = true;
+    busyBtn.textContent = cs.busy === 'launching'
+      ? t('card.launching', { stage: cs.stage || t('bar.spawning') })
+      : (cs.stage || t('card.restarting'));
+    actionsEl.appendChild(busyBtn);
+  } else if (isMissing) {
+    const fixBtn = document.createElement('button');
+    fixBtn.type = 'button';
+    fixBtn.className = 'card-btn missing';
+    fixBtn.textContent = t('card.missingAction');
+    fixBtn.addEventListener('click', () => {
+      closeAppDetailModal();
+      openAppModal(app);
+    });
+    actionsEl.appendChild(fixBtn);
+  } else if (isLaunchedDesktop) {
+    const focusBtn = document.createElement('button');
+    focusBtn.type = 'button';
+    focusBtn.className = 'card-btn running';
+    focusBtn.textContent = t('card.focusRunning', { pid: st.launchedPid });
+    focusBtn.addEventListener('click', () => focusApp(app));
+
+    const stopBtn = document.createElement('button');
+    stopBtn.type = 'button';
+    stopBtn.className = 'card-btn stop';
+    stopBtn.textContent = t('card.stop');
+    stopBtn.addEventListener('click', () => stopApp(app, running.map(r => r.pid)));
+    actionsEl.append(focusBtn, stopBtn);
+  } else if (isStale) {
+    const killBtn = document.createElement('button');
+    killBtn.type = 'button';
+    killBtn.className = 'card-btn stale-kill';
+    killBtn.textContent = t('card.killStale');
+    killBtn.addEventListener('click', () => stopApp(app, running.map(r => r.pid)));
+
+    const restartBtn = document.createElement('button');
+    restartBtn.type = 'button';
+    restartBtn.className = 'card-btn stale-restart';
+    restartBtn.disabled = !state.best || state.probing;
+    restartBtn.textContent = t('card.killAndRestart');
+    restartBtn.addEventListener('click', () => restartStaleApp(app, running.map(r => r.pid)));
+    actionsEl.append(killBtn, restartBtn);
+  } else {
+    const launchBtn = document.createElement('button');
+    launchBtn.type = 'button';
+    launchBtn.className = 'card-btn armed';
+    if (!state.best || state.probing) {
+      launchBtn.disabled = true;
+      if (state.probing) {
+        launchBtn.textContent = t('ch01.probing');
+      } else if (state.proxyMode === 'mihomo') {
+        const mPort = (state.mihomoStatus && state.mihomoStatus.port) || (state.mihomoConfig && state.mihomoConfig.port) || 7890;
+        const mRunning = Boolean(state.mihomoStatus && state.mihomoStatus.running);
+        launchBtn.textContent = mRunning && state.lockedReason === 'unreachable'
+          ? t('card.mihomoBlocked', { port: mPort })
+          : t('card.needMihomo');
+      } else {
+        launchBtn.textContent = t('card.noProxyBtn');
+      }
+    } else {
+      launchBtn.textContent = isCli ? t('card.launchCli') : t('card.launchDesktop');
+    }
+    launchBtn.addEventListener('click', () => launchApp(app));
+    actionsEl.appendChild(launchBtn);
+  }
+
+  els.appDetailCard.append(head, pathBlock, tagsEl, statusEl, actionsEl);
+}
+
 function renderDeck() {
-  els.deckGrid.replaceChildren();
+  const showTunnel = Boolean(state.uiPanels && state.uiPanels.tunnel);
+  const hostEl = showTunnel && els.topoAppList ? els.topoAppList : els.deckGrid;
+  if (els.deckGrid) els.deckGrid.replaceChildren();
+  if (els.topoAppList) els.topoAppList.replaceChildren();
+
   els.btnExportApps.disabled = state.apps.length === 0;
   const selected = activeApp();
 
@@ -709,7 +1553,9 @@ function renderDeck() {
     addBtn.addEventListener('click', () => openAppModal(null));
     empty.append(h3, p, addBtn);
     empty.addEventListener('pointermove', trackSpotlight);
-    els.deckGrid.appendChild(empty);
+    if (hostEl) hostEl.appendChild(empty);
+    if (state.detailAppId) closeAppDetailModal();
+    if (showTunnel) scheduleDrawTopologyWires();
     return;
   }
 
@@ -717,6 +1563,7 @@ function renderDeck() {
     const st = appStatus(app.id);
     const cs = cardState(app.id);
     const isSelected = Boolean(selected && selected.id === app.id);
+    const isOpen = state.detailAppId === app.id;
     const isCli = app.kind === 'cli';
     const running = st.running || [];
     const sessions = st.sessions || [];
@@ -725,11 +1572,11 @@ function renderDeck() {
     const isMissing = st.exists === false;
 
     const card = document.createElement('article');
-    card.className = 'app-card glass' + (isSelected ? ' selected' : '');
+    card.dataset.appId = app.id;
+    card.className = 'app-card glass' + (isSelected ? ' selected' : '') + (isOpen ? ' expanded' : '');
     card.addEventListener('pointermove', trackSpotlight);
     card.addEventListener('click', () => selectApp(app.id));
 
-    // Header row
     const head = document.createElement('div');
     head.className = 'card-head';
 
@@ -744,166 +1591,29 @@ function renderDeck() {
     const nameEl = document.createElement('span');
     nameEl.className = 'card-name';
     nameEl.textContent = app.name;
+    nameEl.title = app.name;
 
-    const badge = document.createElement('span');
-    badge.className = 'card-badge';
-    badge.textContent = isCli ? 'CLI' : 'APP';
-
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'btn-copy card-edit';
-    editBtn.textContent = t('app.edit');
-    editBtn.addEventListener('click', e => {
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = 'btn-copy card-toggle' + (isOpen ? ' expanded' : '');
+    toggleBtn.setAttribute('aria-expanded', String(isOpen));
+    toggleBtn.textContent = isOpen ? t('card.collapse') : t('card.expand');
+    toggleBtn.addEventListener('click', e => {
       e.stopPropagation();
-      openAppModal(app);
+      if (state.detailAppId === app.id) {
+        closeAppDetailModal();
+      } else {
+        openAppDetailModal(app.id);
+      }
     });
 
-    head.append(lamp, nameEl, badge, editBtn);
-
-    // Path line
-    const pathEl = document.createElement('div');
-    pathEl.className = 'card-path mono';
-    pathEl.title = app.path;
-    pathEl.textContent = app.path;
-
-    // Tags row
-    const tagsEl = document.createElement('div');
-    tagsEl.className = 'card-tags';
-    for (const tg of buildAppTags(app)) {
-      const chip = document.createElement('span');
-      chip.className = 'card-tag' + (tg.cls ? ` ${tg.cls}` : '');
-      chip.textContent = tg.text;
-      tagsEl.appendChild(chip);
-    }
-
-    // Status line
-    const statusEl = document.createElement('div');
-    statusEl.className = 'card-status mono';
-    if (cs.busy) {
-      statusEl.dataset.tone = 'scan';
-      statusEl.textContent = cs.stage || t('bar.spawning');
-    } else if (isMissing) {
-      statusEl.dataset.tone = 'fail';
-      statusEl.textContent = t('card.statusMissing');
-    } else if (isLaunchedDesktop) {
-      statusEl.dataset.tone = 'ok';
-      statusEl.textContent = t('card.statusLaunched', { pid: st.launchedPid });
-    } else if (isStale) {
-      statusEl.dataset.tone = 'stale';
-      statusEl.textContent = t('card.statusStale', { pids: running.map(r => r.pid).join(', ') });
-    } else if (cs.error) {
-      statusEl.dataset.tone = 'fail';
-      statusEl.textContent = cs.error;
-    } else if (isCli) {
-      if (sessions.length > 0) {
-        statusEl.dataset.tone = 'ok';
-        statusEl.textContent = t('card.statusCliActive', { n: sessions.length, pids: sessions.map(r => r.pid).join(', ') });
-      } else {
-        statusEl.dataset.tone = 'idle';
-        statusEl.textContent = t('card.statusCliIdle');
-      }
-    } else {
-      statusEl.dataset.tone = 'idle';
-      statusEl.textContent = t('card.statusClean');
-    }
-
-    // Actions row
-    const actionsEl = document.createElement('div');
-    actionsEl.className = 'card-actions';
-
-    if (cs.busy) {
-      const busyBtn = document.createElement('button');
-      busyBtn.type = 'button';
-      busyBtn.className = 'card-btn launching';
-      busyBtn.disabled = true;
-      busyBtn.textContent = cs.busy === 'launching'
-        ? t('card.launching', { stage: cs.stage || t('bar.spawning') })
-        : (cs.stage || t('card.restarting'));
-      actionsEl.appendChild(busyBtn);
-    } else if (isMissing) {
-      const fixBtn = document.createElement('button');
-      fixBtn.type = 'button';
-      fixBtn.className = 'card-btn missing';
-      fixBtn.textContent = t('card.missingAction');
-      fixBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        openAppModal(app);
-      });
-      actionsEl.appendChild(fixBtn);
-    } else if (isLaunchedDesktop) {
-      const focusBtn = document.createElement('button');
-      focusBtn.type = 'button';
-      focusBtn.className = 'card-btn running';
-      focusBtn.textContent = t('card.focusRunning', { pid: st.launchedPid });
-      focusBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        selectApp(app.id);
-        focusApp(app);
-      });
-
-      const stopBtn = document.createElement('button');
-      stopBtn.type = 'button';
-      stopBtn.className = 'card-btn stop';
-      stopBtn.textContent = t('card.stop');
-      stopBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        selectApp(app.id);
-        stopApp(app, running.map(r => r.pid));
-      });
-      actionsEl.append(focusBtn, stopBtn);
-    } else if (isStale) {
-      const killBtn = document.createElement('button');
-      killBtn.type = 'button';
-      killBtn.className = 'card-btn stale-kill';
-      killBtn.textContent = t('card.killStale');
-      killBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        selectApp(app.id);
-        stopApp(app, running.map(r => r.pid));
-      });
-
-      const restartBtn = document.createElement('button');
-      restartBtn.type = 'button';
-      restartBtn.className = 'card-btn stale-restart';
-      restartBtn.disabled = !state.best || state.probing;
-      restartBtn.textContent = t('card.killAndRestart');
-      restartBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        selectApp(app.id);
-        restartStaleApp(app, running.map(r => r.pid));
-      });
-      actionsEl.append(killBtn, restartBtn);
-    } else {
-      const launchBtn = document.createElement('button');
-      launchBtn.type = 'button';
-      launchBtn.className = 'card-btn armed';
-      if (!state.best || state.probing) {
-        launchBtn.disabled = true;
-        if (state.probing) {
-          launchBtn.textContent = t('ch01.probing');
-        } else if (state.proxyMode === 'mihomo') {
-          const mPort = (state.mihomoStatus && state.mihomoStatus.port) || (state.mihomoConfig && state.mihomoConfig.port) || 7890;
-          const mRunning = Boolean(state.mihomoStatus && state.mihomoStatus.running);
-          launchBtn.textContent = mRunning && state.lockedReason === 'unreachable'
-            ? t('card.mihomoBlocked', { port: mPort })
-            : t('card.needMihomo');
-        } else {
-          launchBtn.textContent = t('card.noProxyBtn');
-        }
-      } else {
-        launchBtn.textContent = isCli ? t('card.launchCli') : t('card.launchDesktop');
-      }
-      launchBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        selectApp(app.id);
-        launchApp(app);
-      });
-      actionsEl.appendChild(launchBtn);
-    }
-
-    card.append(head, pathEl, tagsEl, statusEl, actionsEl);
-    els.deckGrid.appendChild(card);
+    head.append(lamp, nameEl, toggleBtn);
+    card.append(head);
+    if (hostEl) hostEl.appendChild(card);
   }
+
+  if (state.detailAppId) renderAppDetailModal();
+  if (showTunnel) scheduleDrawTopologyWires();
 }
 
 function renderEnv() {
@@ -1010,6 +1720,8 @@ function repaint() {
   renderTunnel();
   renderProxy();
   renderProxyBridge();
+  renderMobileBridge();
+  renderTailscale();
   renderDeck();
   renderEnv();
   renderAdaptiveButtons();
@@ -1089,6 +1801,8 @@ async function doProbe() {
   state.noProxy = res.noProxy || state.noProxy;
   if (res.mihomoStatus) state.mihomoStatus = res.mihomoStatus;
   if (res.proxybridgeStatus) state.pbStatus = res.proxybridgeStatus;
+  if (res.mobilebridgeStatus && !res.mobilebridgeStatus.skipped) state.mbStatus = res.mobilebridgeStatus;
+  if (res.tailscaleStatus && !res.tailscaleStatus.skipped) state.tsStatus = res.tailscaleStatus;
   state.lockedReason = res.lockedReason || null;
   applyStatus(res, false);
   repaint();
@@ -1368,10 +2082,12 @@ els.btnModalSave.addEventListener('click', async () => {
 
 els.btnModalDelete.addEventListener('click', async () => {
   if (!state.modal.editId) return;
-  const res = await window.launcher.deleteApp({ appId: state.modal.editId });
+  const deletedId = state.modal.editId;
+  const res = await window.launcher.deleteApp({ appId: deletedId });
   if (res && res.ok) {
-    delete state.cardStateByAppId[state.modal.editId];
-    delete state.ownCliByAppId[state.modal.editId];
+    if (state.detailAppId === deletedId) closeAppDetailModal();
+    delete state.cardStateByAppId[deletedId];
+    delete state.ownCliByAppId[deletedId];
     state.apps = res.apps || [];
     state.activeAppId = res.activeAppId || null;
     applyStatus(res.status, false);
@@ -1650,11 +2366,33 @@ document.addEventListener('click', e => {
 
 async function updateUiPanels(nextPanels) {
   const wasTunnel = Boolean(state.uiPanels && state.uiPanels.tunnel);
+  const wasMb = Boolean(state.uiPanels && state.uiPanels.mobilebridge);
+  const wasTs = Boolean(state.uiPanels && state.uiPanels.tailscale);
   const res = await window.launcher.setUiPanels(nextPanels);
   state.uiPanels = (res && res.uiPanels) || nextPanels;
   renderUiPanels();
+  if (wasTunnel !== Boolean(state.uiPanels.tunnel)) {
+    renderDeck();
+    renderTunnel();
+  }
   if (!wasTunnel && state.uiPanels.tunnel && (state.best || state.proxyMode === 'external')) {
     doDiagnose();
+  }
+  if (!wasMb && state.uiPanels.mobilebridge) {
+    window.launcher.mbStatus().then(latest => {
+      if (latest) {
+        state.mbStatus = latest;
+        renderMobileBridge();
+      }
+    }).catch(() => {});
+  }
+  if (!wasTs && state.uiPanels.tailscale) {
+    window.launcher.tsStatus().then(latest => {
+      if (latest) {
+        state.tsStatus = latest;
+        renderTailscale();
+      }
+    }).catch(() => {});
   }
 }
 
@@ -1668,9 +2406,9 @@ if (els.modulesPopover) {
     const btn = e.target.closest('button[data-preset]');
     if (!btn) return;
     const p = btn.dataset.preset;
-    if (p === 'compact') updateUiPanels({ tunnel: false, envmap: false, console: true });
-    else if (p === 'full') updateUiPanels({ tunnel: true, envmap: true, console: true });
-    else updateUiPanels({ tunnel: false, envmap: false, console: false });
+    if (p === 'compact') updateUiPanels({ mobilebridge: true, tailscale: true, tunnel: false, envmap: false, console: true });
+    else if (p === 'full') updateUiPanels({ mobilebridge: true, tailscale: true, tunnel: true, envmap: true, console: true });
+    else updateUiPanels({ mobilebridge: false, tailscale: false, tunnel: false, envmap: false, console: false });
   });
 }
 
@@ -1858,6 +2596,473 @@ if (els.btnPbTest) els.btnPbTest.addEventListener('click', handlePbTest);
 if (els.btnPbOpenUi) els.btnPbOpenUi.addEventListener('click', handlePbOpenUi);
 if (els.btnPbConfig) els.btnPbConfig.addEventListener('click', openPbModal);
 
+/* --- mobilebridge engine & modal ------------------------------------------ */
+
+function syncMbModalMode(mode) {
+  const isAgent = mode === 'launchagent';
+  state.mbModal.launchMode = isAgent ? 'launchagent' : 'serve';
+  if (els.mbModeSeg) {
+    els.mbModeSeg.querySelectorAll('button[data-mb-mode]').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.mbMode === state.mbModal.launchMode)));
+  }
+  if (els.mbModeHint) {
+    els.mbModeHint.textContent = t(isAgent ? 'mbModal.modeAgentHint' : 'mbModal.modeServeHint');
+  }
+  if (els.mbAllowSleep) els.mbAllowSleep.disabled = isAgent;
+  if (els.mbStopOnQuit) els.mbStopOnQuit.disabled = isAgent;
+  if (els.mbAllowSleepRow) els.mbAllowSleepRow.classList.toggle('disabled', isAgent);
+  if (els.mbStopOnQuitRow) els.mbStopOnQuitRow.classList.toggle('disabled', isAgent);
+  if (els.mbAgentOnlyHint) els.mbAgentOnlyHint.hidden = !isAgent;
+}
+
+function refreshMbModalHints() {
+  const ms = state.mbStatus || {};
+  if (els.mbNodeHint) {
+    if (ms.nodeDetected && ms.nodeOk && ms.nodePath) {
+      els.mbNodeHint.textContent = t('mbModal.nodeAutoFound', { path: ms.nodePath, ver: ms.nodeVersion || '22+' });
+      els.mbNodeHint.className = 'field-hint mono ok';
+    } else if (ms.nodeDetected && !ms.nodeOk) {
+      els.mbNodeHint.textContent = t('mbModal.nodeTooOld', { path: ms.nodePath || 'node', ver: ms.nodeVersion || '?' });
+      els.mbNodeHint.className = 'field-hint mono warn';
+    } else {
+      els.mbNodeHint.textContent = t('mbModal.nodeNotFound');
+      els.mbNodeHint.className = 'field-hint mono';
+    }
+  }
+  if (els.mbScriptHint) {
+    if (ms.scriptDetected && ms.scriptPath) {
+      els.mbScriptHint.textContent = t('mbModal.scriptAutoFound', { path: ms.scriptPath });
+      els.mbScriptHint.className = 'field-hint mono ok';
+    } else {
+      els.mbScriptHint.textContent = t('mbModal.scriptNotFound');
+      els.mbScriptHint.className = 'field-hint mono';
+    }
+  }
+}
+
+function openMbModal() {
+  const mc = state.mbConfig || {};
+  state.mbModal.open = true;
+  if (els.mbModalErr) {
+    els.mbModalErr.hidden = true;
+    els.mbModalErr.textContent = '';
+  }
+  syncMbModalMode(mc.launchMode || 'serve');
+  els.mbNodePath.value = mc.nodePath || '';
+  els.mbScriptPath.value = mc.entryScript || '';
+  els.mbPort.value = String(mc.port || 58470);
+  els.mbStateDir.value = mc.stateDir || '';
+  els.mbAllowSleep.checked = Boolean(mc.allowSleep);
+  els.mbStopOnQuit.checked = Boolean(mc.stopOnQuit);
+
+  refreshMbModalHints();
+  els.mbModal.hidden = false;
+  els.mbNodePath.focus();
+
+  window.launcher.mbStatus().then(latest => {
+    if (latest) {
+      state.mbStatus = latest;
+      if (state.mbModal.open) refreshMbModalHints();
+      renderMobileBridge();
+    }
+  }).catch(() => {});
+}
+
+function closeMbModal() {
+  state.mbModal.open = false;
+  if (els.mbModal) els.mbModal.hidden = true;
+}
+
+if (els.mbModeSeg) {
+  els.mbModeSeg.addEventListener('click', e => {
+    const b = e.target.closest('button[data-mb-mode]');
+    if (b) syncMbModalMode(b.dataset.mbMode);
+  });
+}
+if (els.btnPickMbNode) {
+  els.btnPickMbNode.addEventListener('click', async () => {
+    const r = await window.launcher.mbPickPath({ target: 'node' });
+    if (!r || r.canceled) return;
+    if (r.rejectedElectron) {
+      els.mbModalErr.textContent = t('err.mbNodeElectron');
+      els.mbModalErr.hidden = false;
+      return;
+    }
+    if (r.path) {
+      els.mbNodePath.value = r.path;
+      els.mbModalErr.hidden = true;
+    }
+  });
+}
+if (els.btnPickMbScript) {
+  els.btnPickMbScript.addEventListener('click', async () => {
+    const r = await window.launcher.mbPickPath({ target: 'script' });
+    if (r && !r.canceled && r.path) {
+      els.mbScriptPath.value = r.path;
+    }
+  });
+}
+if (els.btnPickMbStateDir) {
+  els.btnPickMbStateDir.addEventListener('click', async () => {
+    const r = await window.launcher.mbPickPath({ target: 'stateDir' });
+    if (r && !r.canceled && r.path) {
+      els.mbStateDir.value = r.path;
+    }
+  });
+}
+if (els.btnMbModalSave) {
+  els.btnMbModalSave.addEventListener('click', async () => {
+    const port = Number(els.mbPort.value);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) {
+      els.mbModalErr.textContent = t('err.mbInvalidPort');
+      els.mbModalErr.hidden = false;
+      return;
+    }
+    const res = await window.launcher.mbSaveConfig({
+      launchMode: state.mbModal.launchMode,
+      nodePath: els.mbNodePath.value.trim(),
+      entryScript: els.mbScriptPath.value.trim(),
+      stateDir: els.mbStateDir.value.trim(),
+      port,
+      allowSleep: els.mbAllowSleep.checked,
+      stopOnQuit: els.mbStopOnQuit.checked,
+    });
+    if (!res || !res.ok) {
+      els.mbModalErr.textContent = t((res && res.errKey) || 'err.mbInvalidPort');
+      els.mbModalErr.hidden = false;
+      return;
+    }
+    state.mbConfig = res.mobilebridge || state.mbConfig;
+    if (res.status) state.mbStatus = res.status;
+    closeMbModal();
+    renderMobileBridge();
+  });
+}
+if (els.btnMbModalClose) els.btnMbModalClose.addEventListener('click', closeMbModal);
+if (els.btnMbModalCancel) els.btnMbModalCancel.addEventListener('click', closeMbModal);
+if (els.mbModal) {
+  els.mbModal.addEventListener('click', e => {
+    if (e.target === els.mbModal) closeMbModal();
+  });
+}
+
+async function handleMbToggle() {
+  if (state.mbBusy) return;
+  const canStop = Boolean(state.mbStatus && (state.mbStatus.running || state.mbStatus.agentInstalled));
+  if (canStop) {
+    state.mbBusy = 'stopping';
+    renderMobileBridge();
+    try {
+      const res = await window.launcher.mbStop();
+      if (res && res.status) state.mbStatus = res.status;
+    } finally {
+      state.mbBusy = null;
+      renderMobileBridge();
+    }
+    return;
+  }
+
+  state.mbBusy = 'starting';
+  renderMobileBridge();
+  try {
+    const res = await window.launcher.mbStart();
+    if (res && res.status) state.mbStatus = res.status;
+  } finally {
+    state.mbBusy = null;
+    renderMobileBridge();
+  }
+}
+
+async function handleMbRestart() {
+  if (state.mbBusy) return;
+  state.mbBusy = 'restarting';
+  renderMobileBridge();
+  try {
+    const res = await window.launcher.mbRestart();
+    if (res && res.status) state.mbStatus = res.status;
+  } finally {
+    state.mbBusy = null;
+    renderMobileBridge();
+  }
+}
+
+async function handleMbDoctor() {
+  if (state.mbBusy) return;
+  state.mbBusy = 'doctor';
+  renderMobileBridge();
+  try {
+    const res = await window.launcher.mbDoctor();
+    if (res && res.status) state.mbStatus = res.status;
+  } finally {
+    state.mbBusy = null;
+    renderMobileBridge();
+  }
+}
+
+if (els.btnMbToggle) els.btnMbToggle.addEventListener('click', handleMbToggle);
+if (els.btnMbRestart) els.btnMbRestart.addEventListener('click', handleMbRestart);
+if (els.btnMbDoctor) els.btnMbDoctor.addEventListener('click', handleMbDoctor);
+if (els.btnMbConfig) els.btnMbConfig.addEventListener('click', openMbModal);
+
+/* --- tailscale engine & modal --------------------------------------------- */
+
+function syncTsModalMode(mode) {
+  state.tsModal.mode = mode === 'cli' ? 'cli' : 'gui';
+  if (els.tsModeSeg) {
+    els.tsModeSeg.querySelectorAll('button[data-ts-mode]').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.tsMode === state.tsModal.mode)));
+  }
+  if (els.tsModeHint) {
+    els.tsModeHint.textContent = t(state.tsModal.mode === 'cli' ? 'tsModal.modeCliHint' : 'tsModal.modeGuiHint');
+  }
+  if (els.tsCliArgsBox) {
+    els.tsCliArgsBox.classList.toggle('highlight', state.tsModal.mode === 'cli');
+  }
+}
+
+function renderTsPeerChips() {
+  if (!els.tsPeerChips) return;
+  els.tsPeerChips.replaceChildren();
+  const peers = (state.tsStatus && Array.isArray(state.tsStatus.peers)) ? state.tsStatus.peers : [];
+  const curVal = els.tsTestPeer ? els.tsTestPeer.value.trim() : '';
+  for (const p of peers.slice(0, 8)) {
+    const label = p.name || p.ipv4;
+    if (!label) continue;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tpl-btn' + (curVal === label ? ' active' : '');
+    btn.textContent = `${p.online ? '● ' : '○ '}${label}`;
+    btn.title = `${p.dnsName || label} (${p.ipv4 || '—'})`;
+    btn.addEventListener('click', () => {
+      if (els.tsTestPeer) els.tsTestPeer.value = label;
+      renderTsPeerChips();
+    });
+    els.tsPeerChips.appendChild(btn);
+  }
+}
+
+function refreshTsModalHints() {
+  const ts = state.tsStatus || {};
+  const tc = state.tsConfig || {};
+  if (els.tsGuiHint) {
+    if (ts.guiDetected && (ts.guiBundlePath || ts.guiPath)) {
+      els.tsGuiHint.textContent = t('tsModal.guiAutoFound', { path: ts.guiBundlePath || ts.guiPath });
+      els.tsGuiHint.className = 'field-hint mono ok';
+    } else {
+      els.tsGuiHint.textContent = t('tsModal.guiNotFound');
+      els.tsGuiHint.className = 'field-hint mono';
+    }
+  }
+  if (els.tsCliHint) {
+    if (ts.cliDetected && ts.cliPath) {
+      els.tsCliHint.textContent = t('tsModal.cliAutoFound', { path: ts.cliPath });
+      els.tsCliHint.className = 'field-hint mono ok';
+    } else {
+      els.tsCliHint.textContent = t('tsModal.cliNotFound');
+      els.tsCliHint.className = 'field-hint mono';
+    }
+  }
+  const sv = ts.serve || {};
+  const targetPort = (els.tsServePort && Number(els.tsServePort.value)) || tc.servePort || 58470;
+  if (els.tsServeLiveHint) {
+    if (sv.active && sv.url) {
+      els.tsServeLiveHint.textContent = t('tsModal.serveLiveOn', { url: sv.url, port: sv.targetPort || targetPort });
+      els.tsServeLiveHint.className = 'field-hint mono ok';
+    } else {
+      els.tsServeLiveHint.textContent = t('tsModal.serveLiveOff', { port: targetPort });
+      els.tsServeLiveHint.className = 'field-hint mono';
+    }
+  }
+  if (els.btnTsServeToggle) {
+    els.btnTsServeToggle.disabled = Boolean(state.tsBusy) || !ts.running;
+    els.btnTsServeToggle.textContent = t(sv.active ? 'tsModal.serveDisable' : 'tsModal.serveEnable');
+    els.btnTsServeToggle.className = sv.active ? 'btn-copy btn-danger' : 'btn-copy btn-primary';
+  }
+  renderTsPeerChips();
+}
+
+function openTsModal() {
+  const tc = state.tsConfig || {};
+  state.tsModal.open = true;
+  if (els.tsModalErr) {
+    els.tsModalErr.hidden = true;
+    els.tsModalErr.textContent = '';
+  }
+  syncTsModalMode(tc.mode || 'gui');
+  els.tsGuiPath.value = tc.guiPath || '';
+  els.tsCliPath.value = tc.cliPath || '';
+  els.tsCliArgs.value = tc.cliArgs || '';
+  els.tsAutoServe.checked = Boolean(tc.autoServe);
+  els.tsServePort.value = String(tc.servePort || 58470);
+  els.tsServeHttpsPort.value = String(tc.serveHttpsPort || 443);
+  els.tsTestPeer.value = tc.testPeer || '';
+  els.tsStopOnQuit.checked = Boolean(tc.stopOnQuit);
+
+  refreshTsModalHints();
+  els.tsModal.hidden = false;
+  els.tsGuiPath.focus();
+
+  window.launcher.tsStatus().then(latest => {
+    if (latest) {
+      state.tsStatus = latest;
+      if (state.tsModal.open) refreshTsModalHints();
+      renderTailscale();
+    }
+  }).catch(() => {});
+}
+
+function closeTsModal() {
+  state.tsModal.open = false;
+  if (els.tsModal) els.tsModal.hidden = true;
+}
+
+if (els.tsModeSeg) {
+  els.tsModeSeg.addEventListener('click', e => {
+    const b = e.target.closest('button[data-ts-mode]');
+    if (b) syncTsModalMode(b.dataset.tsMode);
+  });
+}
+if (els.tsTestPeer) {
+  els.tsTestPeer.addEventListener('input', renderTsPeerChips);
+}
+if (els.btnPickTsGui) {
+  els.btnPickTsGui.addEventListener('click', async () => {
+    const r = await window.launcher.tsPickPath({ target: 'gui' });
+    if (r && !r.canceled && r.path) {
+      els.tsGuiPath.value = r.bundlePath || r.path;
+    }
+  });
+}
+if (els.btnPickTsCli) {
+  els.btnPickTsCli.addEventListener('click', async () => {
+    const r = await window.launcher.tsPickPath({ target: 'cli' });
+    if (r && !r.canceled && r.path) {
+      els.tsCliPath.value = r.path;
+    }
+  });
+}
+if (els.btnTsServeToggle) {
+  els.btnTsServeToggle.addEventListener('click', async () => {
+    if (state.tsBusy) return;
+    const sv = (state.tsStatus && state.tsStatus.serve) || {};
+    state.tsBusy = 'serve';
+    refreshTsModalHints();
+    renderTailscale();
+    try {
+      const res = await window.launcher.tsServeToggle({ enable: !sv.active });
+      if (res && res.status) state.tsStatus = res.status;
+      if (res && !res.ok && els.tsModalErr) {
+        els.tsModalErr.textContent = res.reason || t(res.errKey || 'err.tsUpFail');
+        els.tsModalErr.hidden = false;
+      } else if (els.tsModalErr) {
+        els.tsModalErr.hidden = true;
+      }
+    } finally {
+      state.tsBusy = null;
+      if (state.tsModal.open) refreshTsModalHints();
+      renderTailscale();
+    }
+  });
+}
+if (els.btnTsModalSave) {
+  els.btnTsModalSave.addEventListener('click', async () => {
+    const servePort = Number(els.tsServePort.value);
+    if (!Number.isInteger(servePort) || servePort < 1024 || servePort > 65535) {
+      els.tsModalErr.textContent = t('err.tsInvalidServePort');
+      els.tsModalErr.hidden = false;
+      return;
+    }
+    const serveHttpsPort = Number(els.tsServeHttpsPort.value);
+    if (!Number.isInteger(serveHttpsPort) || serveHttpsPort < 1 || serveHttpsPort > 65535) {
+      els.tsModalErr.textContent = t('err.tsInvalidHttpsPort');
+      els.tsModalErr.hidden = false;
+      return;
+    }
+    const res = await window.launcher.tsSaveConfig({
+      mode: state.tsModal.mode,
+      guiPath: els.tsGuiPath.value.trim(),
+      cliPath: els.tsCliPath.value.trim(),
+      cliArgs: els.tsCliArgs.value.trim(),
+      autoServe: els.tsAutoServe.checked,
+      servePort,
+      serveHttpsPort,
+      testPeer: els.tsTestPeer.value.trim(),
+      stopOnQuit: els.tsStopOnQuit.checked,
+    });
+    if (!res || !res.ok) {
+      els.tsModalErr.textContent = t((res && res.errKey) || 'err.tsInvalidServePort');
+      els.tsModalErr.hidden = false;
+      return;
+    }
+    state.tsConfig = res.tailscale || state.tsConfig;
+    state.tsLastTestOk = null;
+    if (res.status) state.tsStatus = res.status;
+    closeTsModal();
+    renderTailscale();
+  });
+}
+if (els.btnTsModalClose) els.btnTsModalClose.addEventListener('click', closeTsModal);
+if (els.btnTsModalCancel) els.btnTsModalCancel.addEventListener('click', closeTsModal);
+if (els.tsModal) {
+  els.tsModal.addEventListener('click', e => {
+    if (e.target === els.tsModal) closeTsModal();
+  });
+}
+
+async function handleTsToggle() {
+  if (state.tsBusy) return;
+  const canStop = Boolean(state.tsStatus && (state.tsStatus.running || state.tsStatus.guiRunning));
+  if (canStop) {
+    state.tsBusy = 'stopping';
+    renderTailscale();
+    try {
+      const res = await window.launcher.tsStop();
+      if (res && res.status) state.tsStatus = res.status;
+      state.tsLastTestOk = null;
+    } finally {
+      state.tsBusy = null;
+      renderTailscale();
+    }
+    return;
+  }
+
+  state.tsBusy = 'starting';
+  renderTailscale();
+  try {
+    const res = await window.launcher.tsStart();
+    if (res && res.status) state.tsStatus = res.status;
+    if (res && res.ok) state.tsLastTestOk = null;
+  } finally {
+    state.tsBusy = null;
+    renderTailscale();
+  }
+}
+
+async function handleTsTest() {
+  if (state.tsBusy) return;
+  state.tsBusy = 'testing';
+  renderTailscale();
+  try {
+    const res = await window.launcher.tsTest();
+    if (res && res.status) state.tsStatus = res.status;
+    if (res && res.summary) state.tsLastTest = res.summary;
+    state.tsLastTestOk = res ? Boolean(res.ok) : false;
+  } finally {
+    state.tsBusy = null;
+    renderTailscale();
+  }
+}
+
+async function handleTsOpenUi() {
+  if (state.tsBusy) return;
+  await window.launcher.tsOpenUi();
+}
+
+if (els.btnTsToggle) els.btnTsToggle.addEventListener('click', handleTsToggle);
+if (els.btnTsTest) els.btnTsTest.addEventListener('click', handleTsTest);
+if (els.btnTsOpenUi) els.btnTsOpenUi.addEventListener('click', handleTsOpenUi);
+if (els.btnTsConfig) els.btnTsConfig.addEventListener('click', openTsModal);
+
 /* --- event listeners ------------------------------------------------------ */
 
 els.btnAddApp.addEventListener('click', () => openAppModal(null));
@@ -1886,10 +3091,50 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
     toggleModulesPopover(false);
     if (state.modal.open) closeAppModal();
-    if (state.mihomoModal.open) closeMihomoModal();
-    if (state.pbModal.open) closePbModal();
+    else if (state.mihomoModal.open) closeMihomoModal();
+    else if (state.pbModal.open) closePbModal();
+    else if (state.mbModal.open) closeMbModal();
+    else if (state.tsModal.open) closeTsModal();
+    else if (state.detailAppId) closeAppDetailModal();
   }
 });
+
+if (els.appDetailModal) {
+  els.appDetailModal.addEventListener('click', e => {
+    if (e.target === els.appDetailModal) closeAppDetailModal();
+  });
+}
+
+function flashEngineChannel(channelEl) {
+  if (!channelEl) return;
+  if (channelEl.hidden) return;
+  channelEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  channelEl.classList.add('channel-flash');
+  setTimeout(() => channelEl.classList.remove('channel-flash'), 1100);
+}
+
+if (els.nodeProxy) els.nodeProxy.addEventListener('click', () => flashEngineChannel(els.ch01));
+if (els.nodeProxyBridge) els.nodeProxyBridge.addEventListener('click', () => flashEngineChannel(els.ch02));
+if (els.nodeMobileBridge) els.nodeMobileBridge.addEventListener('click', () => flashEngineChannel(els.ch03));
+if (els.nodeTailscale) els.nodeTailscale.addEventListener('click', () => flashEngineChannel(els.ch04));
+if (els.nodePhone) {
+  els.nodePhone.addEventListener('click', () => {
+    if (state.tsStatus && state.tsStatus.running) {
+      handleTsTest();
+    } else {
+      flashEngineChannel(els.ch03 && !els.ch03.hidden ? els.ch03 : els.ch04);
+    }
+  });
+}
+
+if (els.topoCanvas && typeof ResizeObserver !== 'undefined') {
+  const topoRo = new ResizeObserver(() => scheduleDrawTopologyWires());
+  topoRo.observe(els.topoCanvas);
+}
+window.addEventListener('resize', scheduleDrawTopologyWires);
+if (els.topoScroll) {
+  els.topoScroll.addEventListener('scroll', scheduleDrawTopologyWires);
+}
 
 els.btnRetarget.addEventListener('click', doProbe);
 els.btnToggleIp.addEventListener('click', () => {
@@ -1939,11 +3184,19 @@ document.querySelectorAll('.winctl button').forEach(b =>
   if (info.config && info.config.proxybridge) {
     state.pbConfig = { ...state.pbConfig, ...info.config.proxybridge };
   }
+  if (info.config && info.config.mobilebridge) {
+    state.mbConfig = { ...state.mbConfig, ...info.config.mobilebridge };
+  }
+  if (info.config && info.config.tailscale) {
+    state.tsConfig = { ...state.tsConfig, ...info.config.tailscale };
+  }
   if (info.config && info.config.uiPanels) {
     state.uiPanels = { ...state.uiPanels, ...info.config.uiPanels };
   }
   state.mihomoStatus = info.mihomoStatus || null;
   state.pbStatus = info.proxybridgeStatus || null;
+  state.mbStatus = info.mobilebridgeStatus && !info.mobilebridgeStatus.skipped ? info.mobilebridgeStatus : null;
+  state.tsStatus = info.tailscaleStatus && !info.tailscaleStatus.skipped ? info.tailscaleStatus : null;
   appName = info.name || appName;
 
   document.body.className = `platform-${info.platform} lang-${window.I18N.lang}`;
