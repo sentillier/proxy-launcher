@@ -5,7 +5,7 @@
 > 2. **与本机 `Clash Verge` 无冲突双核共存，不开全局 TUN**：
 >    - **日常流量面（Clash Verge `:7897` + 系统代理开启）**：浏览器、飞书、Notion、输入法、音乐等日常软件继续走 Clash Verge 系统代理，保持原有使用习惯。
 >    - **核心高可用面（`proxy-launcher` + `ProxyBridge` + `Mihomo :7890`）**：`Antigravity`、`agy CLI`、`Gemini.app`、`ChatGPT.app`、`Codex CLI` 等核心生产力进程**物理隔离**到独立托管的 Mihomo 内核，即便 Clash Verge 节点故障、切换配置甚至退出，核心进程也 100% 稳定在线。
-> 3. **文档状态**：方案设计基线（v2.0，融合本机真实流量采样与压测证据，尚未改动业务代码与运行配置）。
+> 3. **文档状态**：**v2.0 已实施并完成本机实测**（见第 7 节）。设计基线 v2.0 融合了本机真实流量采样与压测证据。
 
 ---
 
@@ -218,3 +218,69 @@ sniffer:
 2. **Phase 2 · 本地脱壳桥（`unwrap-bridge`）与 ProxyBridge `--profile -` 无侵入托管**：实现 `unwrap-bridge.js`、`.app` 全进程指纹自动提取、`runtime.pbprofile` 动态生成与 `stdin` 管道注入，解决 Clash Verge `:7897` 系统代理截胡问题。
 3. **Phase 3 · 智能双通道注入与拓扑可视化**：实现 `direct-mihomo` / `proxybridge` / `hybrid` 路由模式、修复 `Antigravity` Chromium 参数覆盖系统代理，并在拓扑画布直观展示双通道连线与「系统代理已隔离」状态及冷/热连接压测按钮。
 4. **Phase 4 · 端到端实测对比验收**：在 Clash Verge 保持开启系统代理 `:7897` 的真实环境下，实测浏览器（走 `:7897`）、`Gemini.app`（走 `ProxyBridge → 脱壳桥 → Mihomo :7890`）、`Antigravity` / `agy`（直连 `Mihomo :7890`）的分流准确性与冷/热请求 TTFB 对比报告。
+
+---
+
+## 7. 实施结果与本机实测数据（v2.0 已落地）
+
+### 7.1 代码落地情况
+
+| 阶段 | 提交 | 内容 |
+|---|---|---|
+| Phase 0 | `78b4078` | 全链路性能分析与 Clash Verge 共存方案文档 |
+| Phase 1 | `944293b` | Mihomo AnyTLS 会话池 / `⚡Auto-Best` 容灾组 / IP 规则 `no-resolve` / 低延迟内核覆写 + 源 YAML 体检 |
+| Phase 2 | `57ed38d` | 系统代理脱壳桥、`.app` 进程指纹提取、`direct-mihomo` Chromium 注入修复、`--profile -` stdin 托管 |
+| Phase 3 | `d8e2963` | 主进程编排、双通道拓扑可视化、引擎优化开关、链路压测按钮 |
+| 修复 | `8cd7944` | 自动容灾组镜像源文件列表缩进 + `find-process-mode` 加引号（Mihomo YAML 解析） |
+| 修复 | `65de7c0` | 排除 `Contents/Helpers` 下的裸辅助二进制，避免劫持 `agy` 等被指定直连的 CLI |
+
+单元测试：**21 项全部通过**（`npm test`）。渲染层校验：234 个 `$('id')` 引用全部存在，171 个 i18n key 中英双语齐备。
+
+### 7.2 实测一：脱壳桥夺回被 Clash Verge 截胡的原生 App
+
+在 `scutil --proxy` 仍指向 Clash Verge `127.0.0.1:7897`（未做任何系统代理改动）的前提下，模拟 `Gemini.app` 的真实行为：
+`CONNECT 127.0.0.1:7897` → 脱壳桥 `:17890` → `Mihomo :7890` → 内层 `CONNECT www.google.com:443` + TLS `GET /generate_204`。
+
+| 观测项 | 结果 |
+|---|---|
+| HTTP 状态 | **204**（成功） |
+| 端到端耗时（含完整隧道建立） | **2,729 ms** |
+| 脱壳桥计数 | `unwrapped = 1`，`passthrough = 0`（证明走了夺回分支而非直连漏放） |
+| 系统代理冲突识别 | 正确识别 `:7897`，并已排除 Mihomo `:7890` 自身（不会产生回环） |
+
+### 7.3 实测二：冷/热请求与「空闲 30 秒悬崖」对比
+
+压测对象：`127.0.0.1:7890`（Mihomo `mixed-port`），探针为真实 HTTPS `GET /generate_204`。
+
+| 指标 | 优化前（本机实测基线） | 优化后（v2） | 变化 |
+|---|---|---|---|
+| 本地代理握手（HTTP CONNECT） | 需完整 SOCKS5 Greeting + Connect 多轮 | **1 ms**（P50） | 本地握手成本降至噪声级 |
+| 本地代理握手（SOCKS5） | — | **1 ms**（P50） | 两条路径均 < 2ms |
+| 冷连接首包 TTFB | **2,350 – 4,580 ms** | **1,815 ms** | **1.3x – 2.5x** |
+| 同连接 Keep-Alive 复用请求 | 523 ms | **365 – 496 ms** | 更快且更稳定 |
+| **空闲 35 秒后的首次请求** | **2,350 – 4,580 ms**（30s 会话被销毁，需重跑 5–6 个跨洋握手） | **1,687 ms**（≈ 热隧道冷启动基线 1,815ms，**无额外空闲惩罚**） | **空闲悬崖被消除** |
+| 冷/热复用比 | 4.5x – 8.7x（不稳定） | **3.7x – 4.6x**（可预测） | 抖动收敛 |
+
+> **结论**：`min-idle-session: 2` + `idle-session-timeout: 300` 让「思考或阅读超过 30 秒后下一次提问突然卡 2–4 秒」这一最影响体感的故障模式消失——空闲 35 秒后的首包耗时已回到与新连接相同的基线水平，不再有额外的断流重握手惩罚。
+
+### 7.4 实测三：真实应用的路由与规则编排
+
+| 应用 | 自动判定通道 | 实际注入方式 | 是否进入 ProxyBridge 规则 |
+|---|---|---|---|
+| `Antigravity` | `direct-mihomo` | `--proxy-server` + 全套代理环境变量 + `NODE_USE_ENV_PROXY=1`（即使旧的 `injectChromiumFlags: false` 也会因 Chromium 框架存在而自动纠正） | 否（零中转） |
+| `Gemini` | `proxybridge` | 内核扩展按进程指纹捕获 + 夺回系统代理 + 转脱壳桥 | 是（`Gemini; com.google.GeminiMacOS; com.google.GeminiMacOS.launcher; GeminiAppLauncher`） |
+| `ChatGPT` | `proxybridge` | 同上 | 是（`ChatGPT; com.openai.codex`） |
+
+Mihomo 热重载后控制器实证：`⚡Auto-Best` 为 `URLTest` 组（5 节点，已自动选中当前最快节点并入 `Proxies` 首位），`tcp-concurrent: true`、`find-process-mode: off`、`unified-delay: false`、`keep-alive-interval: 15`、`keep-alive-idle: 600` 全部生效；用户手动选择的 `Proxies → US 03` 被完整保留（**非破坏性**）。
+
+### 7.5 实施过程中发现并修复的两个真实缺陷
+
+1. **YAML 列表缩进不一致**（`8cd7944`）：注入 `⚡Auto-Best` 时硬编码 2 空格，而用户源文件 `proxy-groups` 使用 8 空格缩进，导致 Mihomo 报 `did not find expected '-' indicator` 并重启失败。修复为**动态探测源列表缩进**，并把 `find-process-mode: off` 加引号（否则被 YAML 解析为布尔 `False`）。已补回归测试。
+2. **Helper 裸二进制被误纳入进程指纹**（`65de7c0`）：`Gemini.app/Contents/Helpers` 下存在 `agy` 与多个 `*_mcp_server` 裸可执行文件，若纳入 `processNames`，会把用户明确要求走 `direct-mihomo` 的 `agy` CLI 反手劫持进 ProxyBridge。修复为**只采集 Helper `.app` 子包，忽略裸二进制**。已补回归测试。
+
+### 7.6 使用方式
+
+- 启动 `Proxy Launcher` 后，`CH02` 会显示 `Trap:7897→:17890` 徽标，即「Clash Verge 系统代理已被隔离」。
+- 修改任意应用的 `路由通道` 或 `阻断 QUIC` 后，托管中的 ProxyBridge 会自动热同步规则（无需手动重启）。
+- 拓扑图 `链路压测` 按钮可随时复测冷/热 TTFB 与本地握手耗时，结果直接写入 Console。
+- Mihomo `配置` 弹窗内可开关低延迟调优 / AnyTLS 会话池 / 自动容灾，并显示源 YAML 体检结论。
