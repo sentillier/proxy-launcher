@@ -88,6 +88,7 @@ function sanitizeOptionalBandwidthMbps(val) {
 class Config {
   constructor(dir) {
     this.file = path.join(dir, 'config.json');
+    this.migratedToManagedPipeline = false;
     this.data = {
       version: 2,
       proxyMode: 'mihomo',
@@ -221,6 +222,15 @@ class Config {
           tailscaleRuntime: isPlainObject(raw.tailscaleRuntime) ? raw.tailscaleRuntime : null,
           uiPanels: this.sanitizeUiPanels(raw.uiPanels),
         };
+
+        // One-time upgrade to the v2 managed pipeline. A pre-v2 config has no
+        // `managedProfile` key; in GUI mode ProxyBridge loads its own saved rules,
+        // so the generated profile and the system-proxy unwrap would never apply.
+        const pbRaw = isPlainObject(raw.proxybridge) ? raw.proxybridge : null;
+        if (pbRaw && !Object.prototype.hasOwnProperty.call(pbRaw, 'managedProfile')) {
+          this.data.proxybridge.mode = 'cli';
+          this.migratedToManagedPipeline = pbRaw.mode === 'gui';
+        }
       }
     } catch {
       /* first run or unreadable config */

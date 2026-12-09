@@ -1610,6 +1610,10 @@ if (!app.requestSingleInstanceLock()) {
 
 app.whenReady().then(() => {
   cfg = new Config(app.getPath('userData'));
+  if (cfg.migratedToManagedPipeline) {
+    cfg.save();
+    log('ok', 'log.pbMigratedToManaged', {});
+  }
   mihomoMgr = mihomo.createManager(path.join(app.getPath('userData'), 'mihomo'));
   pbMgr = proxybridge.createManager(path.join(app.getPath('userData'), 'proxybridge'));
   mbMgr = mobilebridge.createManager(path.join(app.getPath('userData'), 'mobilebridge'));

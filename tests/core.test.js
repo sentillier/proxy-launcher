@@ -1368,6 +1368,39 @@ test('unwrap-bridge: unwraps trapped system-proxy CONNECT and passes through nor
   }
 });
 
+test('Config v2 migration: pre-v2 gui mode upgrades once to the managed CLI pipeline', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-migrate-'));
+  try {
+    // Pre-v2 config: gui mode, no managedProfile key.
+    fs.writeFileSync(path.join(tmpDir, 'config.json'), JSON.stringify({
+      version: 2,
+      proxyMode: 'mihomo',
+      apps: [],
+      proxybridge: { mode: 'gui', cliArgs: '--profile Work', stopOnQuit: true },
+      mihomo: { port: 7890, ctrlPort: 19090 },
+    }));
+
+    const cfg = new Config(tmpDir);
+    assert.equal(cfg.migratedToManagedPipeline, true);
+    assert.equal(cfg.data.proxybridge.mode, 'cli', 'should adopt managed CLI pipeline');
+    // Everything the user configured is preserved.
+    assert.equal(cfg.data.proxybridge.cliArgs, '--profile Work');
+    assert.equal(cfg.data.proxybridge.stopOnQuit, true);
+    assert.equal(cfg.data.proxybridge.managedProfile, true);
+
+    // After persisting, a reload must not migrate again and must keep an explicit gui choice.
+    cfg.save();
+    const again = new Config(tmpDir);
+    assert.equal(again.migratedToManagedPipeline, false);
+    again.setProxyBridge({ mode: 'gui' });
+    const third = new Config(tmpDir);
+    assert.equal(third.migratedToManagedPipeline, false);
+    assert.equal(third.data.proxybridge.mode, 'gui', 'explicit later choice must be respected');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('mihomo.js auto-failover injection mirrors source list indentation (regression)', () => {
   const indented = [
     'proxies:',
