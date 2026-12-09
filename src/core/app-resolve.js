@@ -461,7 +461,10 @@ function extractAppProcessNames(appProfile, platform = process.platform) {
               add(path.basename(ent.name, '.app'));
             }
           } else if (ent.isFile() && dir.endsWith('Helpers') && !/crashpad/i.test(ent.name)) {
-            add(ent.name);
+            // Standalone binaries under Contents/Helpers are auxiliary tools (MCP
+            // servers, bundled CLIs). They are NOT the app's network stack, and a
+            // name like `agy` would hijack a process the user routed direct-mihomo.
+            continue;
           }
         }
       }

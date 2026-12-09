@@ -1445,6 +1445,14 @@ test('app-resolve fingerprint discovery, smart routeMode, launch Chromium overri
     assert.ok(procs.includes('Gemini'));
     assert.ok(procs.includes('com.google.GeminiMacOS'));
     assert.ok(procs.includes('GeminiAppLauncher'));
+    // Auxiliary binaries under Contents/Helpers must NOT be captured: a name such
+    // as `agy` would hijack a process the user routed to direct-mihomo.
+    fs.mkdirSync(path.join(gemApp, 'Contents', 'Helpers'), { recursive: true });
+    fs.writeFileSync(path.join(gemApp, 'Contents', 'Helpers', 'agy'), '#!/bin/sh\n');
+    fs.writeFileSync(path.join(gemApp, 'Contents', 'Helpers', 'git_mcp_server'), '#!/bin/sh\n');
+    const procsAfter = appResolve.extractAppProcessNames(geminiProfile, 'darwin');
+    assert.ok(!procsAfter.includes('agy'), `unexpected agy capture: ${procsAfter.join(',')}`);
+    assert.ok(!procsAfter.includes('git_mcp_server'), `unexpected mcp capture: ${procsAfter.join(',')}`);
 
     const envWithNode = launch.buildEnv({ host: '127.0.0.1', port: 7890, kind: 'mixed' }, {}, { nodeEnvProxy: true });
     assert.equal(envWithNode.NODE_USE_ENV_PROXY, '1');
