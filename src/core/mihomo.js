@@ -8,6 +8,7 @@ const { spawn, spawnSync } = require('child_process');
 
 const DEFAULT_MIHOMO_PORT = 7890;
 const DEFAULT_CTRL_PORT = 19090;
+const DEFAULT_FAILOVER_GROUP = '⚡Auto-Best';
 const METACUBEXD_ARCHIVE_URL = 'https://github.com/MetaCubeX/metacubexd/releases/latest/download/compressed-dist.tgz';
 const ONLINE_METACUBEXD_BASE = 'https://metacubex.github.io/metacubexd';
 
@@ -29,6 +30,24 @@ const CONFLICT_TOP_KEYS = new Set([
   'external-ui-url',
   'tun',
 ]);
+
+const PERF_OVERRIDE_TOP_KEYS = new Set([
+  'tcp-concurrent',
+  'find-process-mode',
+  'keep-alive-interval',
+  'keep-alive-idle',
+]);
+
+const PRIMARY_SELECT_GROUP_NAMES = new Set([
+  'Proxies',
+  'Proxy',
+  '✈️Final',
+  'Final',
+  '🚀 节点选择',
+  '节点选择',
+]);
+
+const INFO_NODE_RE = /剩余流量|到期|官网|套餐|重置|expire|traffic/i;
 
 function isClashVergePath(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
@@ -141,7 +160,10 @@ function escapeYamlDoubleQuoted(str) {
     .replace(/\n/g, '\\n');
 }
 
-function stripConflictTopKeys(rawYaml) {
+function stripConflictTopKeys(rawYaml, extraStripKeys = []) {
+  const stripSet = new Set(CONFLICT_TOP_KEYS);
+  for (const k of extraStripKeys) stripSet.add(String(k).toLowerCase());
+
   const normalized = String(rawYaml || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   const lines = normalized.split('\n');
   const kept = [];
@@ -165,7 +187,7 @@ function stripConflictTopKeys(rawYaml) {
       const keyMatch = line.match(/^([A-Za-z0-9_.-]+)\s*:/);
       if (keyMatch) {
         const key = keyMatch[1].trim().toLowerCase();
-        if (CONFLICT_TOP_KEYS.has(key)) {
+        if (stripSet.has(key)) {
           skippingBlock = true;
           continue;
         }
@@ -182,15 +204,453 @@ function stripConflictTopKeys(rawYaml) {
   return kept.join('\n').replace(/^\n+/, '');
 }
 
+function unquoteYamlScalar(val) {
+  const s = String(val || '').trim();
+  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+    const inner = s.slice(1, -1);
+    return s.startsWith("'") ? inner.replace(/''/g, "'") : inner.replace(/\\"/g, '"');
+  }
+  return s;
+}
+
+function quoteYamlSingle(str) {
+  return `'${String(str || '').replace(/'/g, "''")}'`;
+}
+
+function findTopLevelRange(lines, keyName) {
+  const re = new RegExp(`^${keyName}\\s*:`);
+  let start = -1;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (line.length > 0 && !/^\s/.test(line) && !line.startsWith('#')) {
+      if (start !== -1) return { start, end: i };
+      if (re.test(line)) start = i;
+    }
+  }
+  if (start !== -1) return { start, end: lines.length };
+  return null;
+}
+
+function ensureSnifferOverride(yamlText, { createIfMissing = true } = {}) {
+  const lines = String(yamlText || '').split('\n');
+  const range = findTopLevelRange(lines, 'sniffer');
+  if (!range) {
+    if (!createIfMissing) return yamlText;
+    const block = [
+      'sniffer:',
+      '  enable: true',
+      '  override-destination: true',
+      '  sniff:',
+      '    HTTP: { ports: [80, 8080-8880], override-destination: true }',
+      '    TLS: { ports: [443, 8443] }',
+    ];
+    return `${block.join('\n')}\n${yamlText}`;
+  }
+
+  let hasOverride = false;
+  let childIndent = '  ';
+  for (let i = range.start + 1; i < range.end; i += 1) {
+    const line = lines[i];
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const m = line.match(/^(\s+)([A-Za-z0-9_.-]+)\s*:/);
+    if (m) {
+      if (childIndent === '  ') childIndent = m[1];
+      if (m[2].toLowerCase() === 'override-destination' && m[1].length === childIndent.length) {
+        hasOverride = true;
+        lines[i] = `${m[1]}override-destination: true`;
+      }
+    }
+  }
+  if (!hasOverride) {
+    lines.splice(range.start + 1, 0, `${childIndent}override-destination: true`);
+  }
+  return lines.join('\n');
+}
+
+function parseFlowField(inner, key) {
+  const re = new RegExp(`(?:^|,)\\s*${key}\\s*:\\s*('(?:[^']|'')*'|"(?:\\\\.|[^"])*"|[^,}]+)`, 'i');
+  const m = inner.match(re);
+  return m ? unquoteYamlScalar(m[1]) : null;
+}
+
+function upsertFlowField(inner, key, valueStr) {
+  const re = new RegExp(`((?:^|,)\\s*${key}\\s*:\\s*)('(?:[^']|'')*'|"(?:\\\\.|[^"])*"|[^,}]+)`, 'i');
+  if (re.test(inner)) {
+    return inner.replace(re, `$1${valueStr}`);
+  }
+  const trimmed = inner.replace(/\s+$/, '');
+  const sep = trimmed && !trimmed.endsWith(',') ? ', ' : '';
+  return `${trimmed}${sep}${key}: ${valueStr} `;
+}
+
+function transformProxiesForPerf(yamlText, { anytlsPool = true, hy2UpMbps = null, hy2DownMbps = null } = {}) {
+  const lines = String(yamlText || '').split('\n');
+  const range = findTopLevelRange(lines, 'proxies');
+  if (!range) return { text: yamlText, proxyNames: [], stats: { anytlsPatched: 0, hy2Patched: 0 } };
+
+  const proxyNames = [];
+  let anytlsPatched = 0;
+  let hy2Patched = 0;
+
+  const patchBlockItem = (itemLines) => {
+    let name = null;
+    let type = null;
+    let fieldIndent = '    ';
+    let hasMinIdle = false;
+    let hasIdleTimeout = false;
+    let hasIdleCheck = false;
+    let upIdx = -1;
+    let downIdx = -1;
+
+    for (let k = 0; k < itemLines.length; k += 1) {
+      const l = itemLines[k];
+      const nameM = l.match(/^\s*(?:-\s*)?name\s*:\s*(.+?)\s*(?:#.*)?$/);
+      if (nameM && name === null) name = unquoteYamlScalar(nameM[1]);
+      const typeM = l.match(/^(\s*)(?:-\s*)?type\s*:\s*(.+?)\s*(?:#.*)?$/);
+      if (typeM && type === null) {
+        type = unquoteYamlScalar(typeM[2]).toLowerCase();
+        if (k > 0) fieldIndent = typeM[1];
+      }
+      if (/^\s+min-idle-session\s*:/i.test(l)) hasMinIdle = true;
+      if (/^\s+idle-session-timeout\s*:/i.test(l)) hasIdleTimeout = true;
+      if (/^\s+idle-session-check-interval\s*:/i.test(l)) hasIdleCheck = true;
+      if (/^\s+up\s*:/i.test(l)) upIdx = k;
+      if (/^\s+down\s*:/i.test(l)) downIdx = k;
+    }
+
+    if (name && !INFO_NODE_RE.test(name)) {
+      proxyNames.push(name);
+    }
+
+    if (type === 'anytls' && anytlsPool) {
+      const toAppend = [];
+      if (!hasMinIdle) toAppend.push(`${fieldIndent}min-idle-session: 2`);
+      if (!hasIdleTimeout) toAppend.push(`${fieldIndent}idle-session-timeout: 300`);
+      if (!hasIdleCheck) toAppend.push(`${fieldIndent}idle-session-check-interval: 30`);
+      if (toAppend.length) {
+        itemLines.push(...toAppend);
+        anytlsPatched += 1;
+      }
+    } else if (type === 'hysteria2') {
+      let patched = false;
+      if (Number.isInteger(hy2UpMbps) && hy2UpMbps > 0) {
+        if (upIdx >= 0) itemLines[upIdx] = `${fieldIndent}up: ${hy2UpMbps}`;
+        else itemLines.push(`${fieldIndent}up: ${hy2UpMbps}`);
+        patched = true;
+      }
+      if (Number.isInteger(hy2DownMbps) && hy2DownMbps > 0) {
+        if (downIdx >= 0) itemLines[downIdx] = `${fieldIndent}down: ${hy2DownMbps}`;
+        else itemLines.push(`${fieldIndent}down: ${hy2DownMbps}`);
+        patched = true;
+      }
+      if (patched) hy2Patched += 1;
+    }
+    return itemLines;
+  };
+
+  const rebuiltSection = [lines[range.start]];
+  let i = range.start + 1;
+  while (i < range.end) {
+    const line = lines[i];
+    const flowM = line.match(/^(\s*-\s*\{)(.*)(\}\s*(?:#.*)?)$/);
+    if (flowM) {
+      let inner = flowM[2];
+      const name = parseFlowField(inner, 'name');
+      const type = (parseFlowField(inner, 'type') || '').toLowerCase();
+      if (name && !INFO_NODE_RE.test(name)) {
+        proxyNames.push(name);
+      }
+      if (type === 'anytls' && anytlsPool) {
+        let changed = false;
+        if (!parseFlowField(inner, 'min-idle-session')) {
+          inner = upsertFlowField(inner, 'min-idle-session', '2');
+          changed = true;
+        }
+        if (!parseFlowField(inner, 'idle-session-timeout')) {
+          inner = upsertFlowField(inner, 'idle-session-timeout', '300');
+          changed = true;
+        }
+        if (!parseFlowField(inner, 'idle-session-check-interval')) {
+          inner = upsertFlowField(inner, 'idle-session-check-interval', '30');
+          changed = true;
+        }
+        if (changed) anytlsPatched += 1;
+      } else if (type === 'hysteria2') {
+        let changed = false;
+        if (Number.isInteger(hy2UpMbps) && hy2UpMbps > 0) {
+          inner = upsertFlowField(inner, 'up', String(hy2UpMbps));
+          changed = true;
+        }
+        if (Number.isInteger(hy2DownMbps) && hy2DownMbps > 0) {
+          inner = upsertFlowField(inner, 'down', String(hy2DownMbps));
+          changed = true;
+        }
+        if (changed) hy2Patched += 1;
+      }
+      rebuiltSection.push(`${flowM[1]}${inner}${flowM[3]}`);
+      i += 1;
+      continue;
+    }
+
+    const blockStart = line.match(/^(\s*)-\s+(.*)$/);
+    if (blockStart) {
+      const baseIndentLen = blockStart[1].length;
+      const itemLines = [line];
+      let j = i + 1;
+      while (j < range.end) {
+        const nextLine = lines[j];
+        if (nextLine.trim() && !nextLine.trim().startsWith('#')) {
+          const indentLen = (nextLine.match(/^(\s*)/) || ['', ''])[1].length;
+          if (indentLen <= baseIndentLen && /^\s*-\s+/.test(nextLine)) break;
+        }
+        itemLines.push(nextLine);
+        j += 1;
+      }
+      rebuiltSection.push(...patchBlockItem(itemLines));
+      i = j;
+      continue;
+    }
+
+    rebuiltSection.push(line);
+    i += 1;
+  }
+
+  const outLines = [
+    ...lines.slice(0, range.start),
+    ...rebuiltSection,
+    ...lines.slice(range.end),
+  ];
+  return {
+    text: outLines.join('\n'),
+    proxyNames: Array.from(new Set(proxyNames)),
+    stats: { anytlsPatched, hy2Patched },
+  };
+}
+
+function injectAutoFailoverGroup(yamlText, proxyNames, { groupName = DEFAULT_FAILOVER_GROUP } = {}) {
+  if (!Array.isArray(proxyNames) || proxyNames.length < 2) return yamlText;
+  const lines = String(yamlText || '').split('\n');
+  const range = findTopLevelRange(lines, 'proxy-groups');
+  if (!range) return yamlText;
+
+  const quotedGroup = quoteYamlSingle(groupName);
+  const alreadyHasGroup = lines.slice(range.start + 1, range.end).some(l => l.includes(groupName));
+
+  for (let i = range.start + 1; i < range.end; i += 1) {
+    const line = lines[i];
+    const flowM = line.match(/^(\s*-\s*\{)(.*)(\}\s*(?:#.*)?)$/);
+    if (flowM) {
+      const inner = flowM[2];
+      const gName = parseFlowField(inner, 'name');
+      const gType = (parseFlowField(inner, 'type') || '').toLowerCase();
+      if (gType === 'select' && gName && PRIMARY_SELECT_GROUP_NAMES.has(gName)) {
+        const proxiesM = inner.match(/(proxies\s*:\s*\[)([^\]]*)(\])/i);
+        if (proxiesM && !proxiesM[2].includes(groupName)) {
+          const existing = proxiesM[2].trim();
+          const updatedProxies = existing ? `${quotedGroup}, ${existing}` : quotedGroup;
+          const updatedInner = inner.replace(proxiesM[0], `${proxiesM[1]}${updatedProxies}${proxiesM[3]}`);
+          lines[i] = `${flowM[1]}${updatedInner}${flowM[3]}`;
+        }
+      }
+      continue;
+    }
+
+    const blockStart = line.match(/^(\s*)-\s+name\s*:\s*(.+?)\s*(?:#.*)?$/);
+    if (blockStart) {
+      const gName = unquoteYamlScalar(blockStart[2]);
+      if (!PRIMARY_SELECT_GROUP_NAMES.has(gName)) continue;
+      let gType = '';
+      let proxiesLineIdx = -1;
+      let alreadyHas = false;
+      for (let j = i + 1; j < range.end; j += 1) {
+        const sub = lines[j];
+        if (/^\s*-\s+name\s*:/.test(sub) || (sub.length > 0 && !/^\s/.test(sub))) break;
+        const tM = sub.match(/^\s+type\s*:\s*(.+?)\s*(?:#.*)?$/);
+        if (tM) gType = unquoteYamlScalar(tM[1]).toLowerCase();
+        if (/^\s+proxies\s*:\s*$/.test(sub)) proxiesLineIdx = j;
+        if (sub.includes(groupName)) alreadyHas = true;
+      }
+      if (gType === 'select' && proxiesLineIdx >= 0 && !alreadyHas) {
+        const itemIndent = `${blockStart[1]}      `;
+        lines.splice(proxiesLineIdx + 1, 0, `${itemIndent}- ${quotedGroup}`);
+        range.end += 1;
+      }
+    }
+  }
+
+  if (!alreadyHasGroup) {
+    const autoGroupLine = `  - { name: ${quotedGroup}, type: url-test, url: 'https://www.gstatic.com/generate_204', interval: 120, tolerance: 50, lazy: false, proxies: [${proxyNames.map(quoteYamlSingle).join(', ')}] }`;
+    lines.splice(range.start + 1, 0, autoGroupLine);
+  }
+  return lines.join('\n');
+}
+
+function ensureIpRulesNoResolve(yamlText) {
+  const lines = String(yamlText || '').split('\n');
+  const rpRange = findTopLevelRange(lines, 'rule-providers');
+  const ipcidrProviders = new Set();
+
+  if (rpRange) {
+    let curProvider = null;
+    for (let i = rpRange.start + 1; i < rpRange.end; i += 1) {
+      const line = lines[i];
+      if (!line.trim() || line.trim().startsWith('#')) continue;
+      const provM = line.match(/^  ([A-Za-z0-9_.-]+)\s*:\s*(.*)$/);
+      if (provM) {
+        curProvider = provM[1];
+        if (/behavior\s*:\s*['"]?ipcidr['"]?/i.test(provM[2]) || /^(geoip|ipcidr)-/i.test(curProvider)) {
+          ipcidrProviders.add(curProvider);
+        }
+      } else if (curProvider && /^\s+behavior\s*:\s*['"]?ipcidr['"]?/i.test(line)) {
+        ipcidrProviders.add(curProvider);
+      }
+    }
+  }
+
+  const rulesRange = findTopLevelRange(lines, 'rules');
+  if (!rulesRange) return yamlText;
+
+  const ipRuleKinds = new Set(['GEOIP', 'IP-CIDR', 'IP-CIDR6', 'IP-ASN']);
+  for (let i = rulesRange.start + 1; i < rulesRange.end; i += 1) {
+    const line = lines[i];
+    const m = line.match(/^(\s*-\s*)(.+?)(\s*(#.*)?)$/);
+    if (!m) continue;
+    const prefix = m[1];
+    const rawBody = m[2].trim();
+    const suffix = m[3] || '';
+
+    let quoteChar = '';
+    let inner = rawBody;
+    if ((rawBody.startsWith("'") && rawBody.endsWith("'")) || (rawBody.startsWith('"') && rawBody.endsWith('"'))) {
+      quoteChar = rawBody[0];
+      inner = rawBody.slice(1, -1);
+    }
+
+    const parts = inner.split(',').map(s => s.trim());
+    const kind = (parts[0] || '').toUpperCase();
+    const isIpRule = ipRuleKinds.has(kind) && parts.length >= 3;
+    const isIpcidrRuleSet = kind === 'RULE-SET' && parts.length >= 3 && (
+      ipcidrProviders.has(parts[1]) || /^(geoip|ipcidr)-/i.test(parts[1])
+    );
+    if (!isIpRule && !isIpcidrRuleSet) continue;
+    if (parts.slice(3).some(p => p.toLowerCase() === 'no-resolve')) continue;
+
+    const updated = `${inner},no-resolve`;
+    lines[i] = `${prefix}${quoteChar ? `${quoteChar}${updated}${quoteChar}` : updated}${suffix}`;
+  }
+  return lines.join('\n');
+}
+
+function auditYamlPerformance(rawYaml) {
+  const text = String(rawYaml || '');
+  const lines = text.split('\n');
+  const findings = [];
+
+  const anytlsMatches = text.match(/type\s*:\s*['"]?anytls['"]?/gi) || [];
+  const anytlsWithPool = text.match(/min-idle-session\s*:/gi) || [];
+  const hy2Matches = text.match(/type\s*:\s*['"]?hysteria2['"]?/gi) || [];
+  const hy2HighBw = (text.match(/(?:up|down)\s*:\s*(?:1000|[5-9]\d{2})\b/gi) || []).length;
+  const fakeIpWildcardBypass = /fake-ip-filter\s*:[^\n]*'\*'/.test(text) || /fake-ip-filter\s*:[^\n]*"\*"/.test(text);
+  const dnsIpv6 = /dns\s*:[\s\S]*?^\s+ipv6\s*:\s*true/m.test(text);
+
+  let dnsServerCount = 0;
+  const dnsRange = findTopLevelRange(lines, 'dns');
+  if (dnsRange) {
+    const dnsBlock = lines.slice(dnsRange.start, dnsRange.end).join('\n');
+    const urls = dnsBlock.match(/(?:https?|tls|quic):\/\//gi) || [];
+    dnsServerCount = urls.length;
+  }
+
+  const withNoResolve = ensureIpRulesNoResolve(text);
+  const beforeRules = (text.match(/no-resolve/gi) || []).length;
+  const afterRules = (withNoResolve.match(/no-resolve/gi) || []).length;
+  const ipRulesMissingNoResolve = Math.max(0, afterRules - beforeRules);
+
+  if (anytlsMatches.length > anytlsWithPool.length) {
+    findings.push({
+      id: 'anytls-pool',
+      level: 'warn',
+      detail: `${anytlsMatches.length - anytlsWithPool.length} AnyTLS node(s) missing min-idle-session (causes 30s idle cold-start stalls)`,
+    });
+  }
+  if (ipRulesMissingNoResolve > 0) {
+    findings.push({
+      id: 'ip-no-resolve',
+      level: 'warn',
+      detail: `${ipRulesMissingNoResolve} GEOIP/IP-CIDR rule(s) missing no-resolve (triggers blocking local DNS)`,
+    });
+  }
+  if (fakeIpWildcardBypass) {
+    findings.push({
+      id: 'fake-ip-bypass',
+      level: 'info',
+      detail: "fake-ip-filter includes '*' (Fake-IP disabled in source YAML)",
+    });
+  }
+  if (hy2HighBw > 0) {
+    findings.push({
+      id: 'hy2-bw',
+      level: 'info',
+      detail: `Hysteria2 configured with high bandwidth (${hy2HighBw} entries >= 500 Mbps); calibrate to real uplink if packet loss occurs`,
+    });
+  }
+  if (dnsIpv6 || dnsServerCount > 3) {
+    findings.push({
+      id: 'dns-fanout',
+      level: 'info',
+      detail: `DNS config: ipv6=${dnsIpv6}, encrypted nameservers=${dnsServerCount}`,
+    });
+  }
+  if (!findings.length) {
+    findings.push({ id: 'ok', level: 'ok', detail: 'No major source YAML bottlenecks detected' });
+  }
+
+  return {
+    findings,
+    stats: {
+      anytlsCount: anytlsMatches.length,
+      hy2Count: hy2Matches.length,
+      hy2HighBwCount: hy2HighBw,
+      ipRulesMissingNoResolve,
+      dnsServerCount,
+      fakeIpWildcardBypass,
+    },
+  };
+}
+
 function buildRuntimeYaml(rawYaml, {
   port = DEFAULT_MIHOMO_PORT,
   ctrlPort = DEFAULT_CTRL_PORT,
   secret = '',
   uiDirName = 'ui',
+  perfOptimize = true,
+  anytlsPool = true,
+  autoFailover = true,
+  hy2UpMbps = null,
+  hy2DownMbps = null,
+  forceSniffer = false,
 } = {}) {
   const safePort = Number.isInteger(Number(port)) && Number(port) > 0 ? Number(port) : DEFAULT_MIHOMO_PORT;
   const safeCtrlPort = Number.isInteger(Number(ctrlPort)) && Number(ctrlPort) > 0 ? Number(ctrlPort) : DEFAULT_CTRL_PORT;
-  const body = stripConflictTopKeys(rawYaml);
+  const extraStrip = [];
+  if (perfOptimize) extraStrip.push(...PERF_OVERRIDE_TOP_KEYS);
+  if (autoFailover) extraStrip.push('unified-delay');
+
+  let body = stripConflictTopKeys(rawYaml, extraStrip);
+  if (perfOptimize) {
+    body = ensureSnifferOverride(body, { createIfMissing: Boolean(forceSniffer) });
+    body = ensureIpRulesNoResolve(body);
+  }
+  const transformed = transformProxiesForPerf(body, {
+    anytlsPool: Boolean(anytlsPool),
+    hy2UpMbps,
+    hy2DownMbps,
+  });
+  body = transformed.text;
+  if (autoFailover) {
+    body = injectAutoFailoverGroup(body, transformed.proxyNames);
+  }
+
   const headerLines = [
     '# Auto-generated by Proxy Launcher — source config is never modified',
     `mixed-port: ${safePort}`,
@@ -201,8 +661,19 @@ function buildRuntimeYaml(rawYaml, {
     `external-ui: "${escapeYamlDoubleQuoted(uiDirName)}"`,
     'tun:',
     '  enable: false',
-    '',
   ];
+  if (perfOptimize) {
+    headerLines.push(
+      'tcp-concurrent: true',
+      'find-process-mode: off',
+      'keep-alive-interval: 15',
+      'keep-alive-idle: 600',
+    );
+  }
+  if (autoFailover) {
+    headerLines.push('unified-delay: false');
+  }
+  headerLines.push('');
   return headerLines.join('\n') + body;
 }
 
@@ -499,11 +970,37 @@ function createManager(dataDir) {
       ctrlPort: mihomoCfg.ctrlPort || DEFAULT_CTRL_PORT,
       secret: mihomoCfg.secret || '',
       uiDirName: 'ui',
+      perfOptimize: mihomoCfg.perfOptimize !== false,
+      anytlsPool: mihomoCfg.anytlsPool !== false,
+      autoFailover: mihomoCfg.autoFailover !== false,
+      hy2UpMbps: mihomoCfg.hy2UpMbps || null,
+      hy2DownMbps: mihomoCfg.hy2DownMbps || null,
+      forceSniffer: mihomoCfg.perfOptimize !== false,
     });
 
     fs.mkdirSync(dataDir, { recursive: true });
     fs.writeFileSync(runtimePath, runtimeContent, 'utf8');
     return { runtimePath, sourceType };
+  }
+
+  function auditSourceConfig(mihomoCfg) {
+    const sourceType = mihomoCfg?.sourceType === 'file' ? 'file' : 'url';
+    let targetPath = '';
+    if (sourceType === 'file') {
+      targetPath = typeof mihomoCfg.localConfigPath === 'string' ? mihomoCfg.localConfigPath.trim() : '';
+    } else if (isRegularFile(subPath)) {
+      targetPath = subPath;
+    }
+    if (!targetPath || !isRegularFile(targetPath)) {
+      return { ok: false, reason: 'No source YAML available to audit', findings: [], stats: null };
+    }
+    try {
+      const rawYaml = fs.readFileSync(targetPath, 'utf8');
+      const audit = auditYamlPerformance(rawYaml);
+      return { ok: true, sourceType, path: targetPath, ...audit };
+    } catch (err) {
+      return { ok: false, reason: err.message, findings: [], stats: null };
+    }
   }
 
   async function getStatus(mihomoCfg = {}, runtimeRecord = null, processList = null) {
@@ -690,6 +1187,7 @@ function createManager(dataDir) {
     readLogTail,
     updateSubscription,
     prepareRuntimeConfig,
+    auditSourceConfig,
     getStatus,
     start,
     stop,
@@ -700,15 +1198,22 @@ function createManager(dataDir) {
 module.exports = {
   DEFAULT_MIHOMO_PORT,
   DEFAULT_CTRL_PORT,
+  DEFAULT_FAILOVER_GROUP,
   METACUBEXD_ARCHIVE_URL,
   ONLINE_METACUBEXD_BASE,
   CONFLICT_TOP_KEYS,
+  PERF_OVERRIDE_TOP_KEYS,
   isClashVergePath,
   generateSecret,
   defaultBinaryCandidates,
   detectBinary,
   validateSubscriptionYaml,
   stripConflictTopKeys,
+  ensureSnifferOverride,
+  transformProxiesForPerf,
+  injectAutoFailoverGroup,
+  ensureIpRulesNoResolve,
+  auditYamlPerformance,
   buildRuntimeYaml,
   fetchDirect,
   queryControllerVersion,

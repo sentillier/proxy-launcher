@@ -11,15 +11,24 @@ const DEFAULT_MIHOMO_CONFIG = {
   secret: '',
   stopOnQuit: false,
   lastSubUpdatedAt: null,
+  perfOptimize: true,
+  anytlsPool: true,
+  autoFailover: true,
+  hy2UpMbps: null,
+  hy2DownMbps: null,
 };
 
 const DEFAULT_PROXYBRIDGE_CONFIG = {
-  mode: 'gui',
+  mode: 'cli',
   guiPath: '',
   cliPath: '',
   cliArgs: '--profile Default',
   stopOnQuit: false,
   testUrl: 'https://www.google.com/generate_204',
+  managedProfile: true,
+  fastDnsOff: true,
+  reclaimSysProxy: true,
+  unwrapPort: 17890,
 };
 
 const DEFAULT_MOBILEBRIDGE_CONFIG = {
@@ -70,6 +79,12 @@ function sanitizeAnyPort(val, fallback) {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : fallback;
 }
 
+function sanitizeOptionalBandwidthMbps(val) {
+  if (val === null || val === undefined || val === '') return null;
+  const n = Number(val);
+  return Number.isInteger(n) && n >= 1 && n <= 10000 ? n : null;
+}
+
 class Config {
   constructor(dir) {
     this.file = path.join(dir, 'config.json');
@@ -110,7 +125,7 @@ class Config {
 
   sanitizeProxyBridge(raw) {
     const src = isPlainObject(raw) ? raw : {};
-    const mode = src.mode === 'cli' ? 'cli' : 'gui';
+    const mode = src.mode === 'gui' ? 'gui' : (src.mode === 'cli' ? 'cli' : DEFAULT_PROXYBRIDGE_CONFIG.mode);
     const guiPath = typeof src.guiPath === 'string' ? src.guiPath.trim() : '';
     const cliPath = typeof src.cliPath === 'string' ? src.cliPath.trim() : '';
     const cliArgs = src.cliArgs === undefined
@@ -125,6 +140,10 @@ class Config {
       cliArgs,
       stopOnQuit: Boolean(src.stopOnQuit),
       testUrl,
+      managedProfile: src.managedProfile !== false,
+      fastDnsOff: src.fastDnsOff !== false,
+      reclaimSysProxy: src.reclaimSysProxy !== false,
+      unwrapPort: sanitizePort(src.unwrapPort, DEFAULT_PROXYBRIDGE_CONFIG.unwrapPort),
     };
   }
 
@@ -173,6 +192,11 @@ class Config {
       lastSubUpdatedAt: Number.isFinite(Number(src.lastSubUpdatedAt)) && Number(src.lastSubUpdatedAt) > 0
         ? Number(src.lastSubUpdatedAt)
         : null,
+      perfOptimize: src.perfOptimize !== false,
+      anytlsPool: src.anytlsPool !== false,
+      autoFailover: src.autoFailover !== false,
+      hy2UpMbps: sanitizeOptionalBandwidthMbps(src.hy2UpMbps),
+      hy2DownMbps: sanitizeOptionalBandwidthMbps(src.hy2DownMbps),
     };
   }
 
@@ -303,6 +327,11 @@ class Config {
       ? raw.bundlePath.trim()
       : null;
     const injectChromiumFlags = kind === 'desktop' ? raw.injectChromiumFlags !== false : false;
+    const routeMode = ['auto', 'direct-mihomo', 'proxybridge', 'hybrid'].includes(raw.routeMode)
+      ? raw.routeMode
+      : 'auto';
+    const blockQuic = raw.blockQuic !== false;
+    const nodeEnvProxy = raw.nodeEnvProxy !== false;
 
     const extraArgs = Array.isArray(raw.extraArgs)
       ? raw.extraArgs.map(a => String(a).trim()).filter(Boolean)
@@ -323,6 +352,9 @@ class Config {
       path: appPath,
       bundlePath,
       injectChromiumFlags,
+      routeMode,
+      blockQuic,
+      nodeEnvProxy,
       extraArgs,
       extraEnv,
     };

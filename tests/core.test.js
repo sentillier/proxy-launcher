@@ -324,19 +324,23 @@ test('Config proxybridge and uiPanels defaults, sanitization, and persistence', 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-pb-cfg-'));
   try {
     const cfg = new Config(tmpDir);
-    assert.equal(cfg.data.proxybridge.mode, 'gui');
+    assert.equal(cfg.data.proxybridge.mode, 'cli');
+    assert.equal(cfg.data.proxybridge.managedProfile, true);
+    assert.equal(cfg.data.proxybridge.fastDnsOff, true);
+    assert.equal(cfg.data.proxybridge.reclaimSysProxy, true);
+    assert.equal(cfg.data.proxybridge.unwrapPort, 17890);
     assert.equal(cfg.data.proxybridge.cliArgs, '--profile Default');
     assert.equal(cfg.data.proxybridge.stopOnQuit, false);
     assert.equal(cfg.data.proxybridgeRuntime, null);
     assert.deepEqual(cfg.data.uiPanels, { tunnel: false, envmap: false, console: true, mobilebridge: true, tailscale: true });
 
     cfg.setProxyBridge({
-      mode: 'cli',
+      mode: 'gui',
       cliArgs: ' --profile Work --verbose 2 ',
       stopOnQuit: true,
       testUrl: 'invalid-url',
     });
-    assert.equal(cfg.data.proxybridge.mode, 'cli');
+    assert.equal(cfg.data.proxybridge.mode, 'gui');
     assert.equal(cfg.data.proxybridge.cliArgs, '--profile Work --verbose 2');
     assert.equal(cfg.data.proxybridge.stopOnQuit, true);
     assert.equal(cfg.data.proxybridge.testUrl, 'https://www.google.com/generate_204');
@@ -346,7 +350,7 @@ test('Config proxybridge and uiPanels defaults, sanitization, and persistence', 
 
     cfg.setProxyBridgeRuntime({ pid: 7788, mode: 'cli', at: 1000, bootAt: 500 });
     const reloaded = new Config(tmpDir);
-    assert.equal(reloaded.data.proxybridge.mode, 'cli');
+    assert.equal(reloaded.data.proxybridge.mode, 'gui');
     assert.equal(reloaded.data.proxybridge.cliArgs, '--profile Work --verbose 2');
     assert.equal(reloaded.data.proxybridgeRuntime.pid, 7788);
     assert.deepEqual(reloaded.data.uiPanels, { tunnel: true, envmap: true, console: false, mobilebridge: false, tailscale: false });
@@ -1179,4 +1183,80 @@ test('proxy.pingTargets measures end-to-end TLS handshake RTT across HTTP, SOCKS
     ]);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('mihomo.js v2 perf optimization: AnyTLS pool, Hy2 bandwidth, ⚡Auto-Best, sniffer override, no-resolve, and audit', () => {
+  const sample = [
+    'mixed-port: 7897',
+    'unified-delay: true',
+    'sniffer:',
+    '  enable: true',
+    '  sniff: { TLS: { ports: [443] } }',
+    'dns:',
+    '  enable: true',
+    '  ipv6: true',
+    '  fake-ip-filter: [\'*\', +.lan]',
+    '  nameserver: [\'https://1.12.12.12/dns-query\', \'https://120.53.53.53/dns-query\', \'tls://223.5.5.5\', \'tls://223.6.6.6\']',
+    'proxies:',
+    '  - { name: \'🇺🇸US 01\', type: anytls, server: 1.2.3.4, port: 443, password: pw }',
+    '  - name: 🇺🇸US 02',
+    '    type: anytls',
+    '    server: 1.2.3.5',
+    '    port: 443',
+    '  - { name: \'🇺🇸Hy2\', type: hysteria2, server: 1.2.3.6, port: 2497, up: 1000, down: 1000 }',
+    '  - { name: \'剩余流量：99 GB\', type: anytls, server: 127.0.0.1, port: 1 }',
+    'proxy-groups:',
+    '  - {name: Proxies, type: select, proxies: [🇺🇸US 01, 🇺🇸US 02, 🇺🇸Hy2]}',
+    '  - {name: AI, type: select, proxies: [Proxies]}',
+    'rule-providers:',
+    '  geosite-google:',
+    '    type: http',
+    '    behavior: domain',
+    '  geoip-cn:',
+    '    type: http',
+    '    behavior: ipcidr',
+    'rules:',
+    '  - \'RULE-SET,geosite-google,AI\'',
+    '  - \'RULE-SET,geoip-cn,DIRECT\'',
+    '  - \'GEOIP,CN,DIRECT\'',
+    '  - \'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\'',
+    '  - \'MATCH,Proxies\'',
+  ].join('\n');
+
+  const audit = mihomo.auditYamlPerformance(sample);
+  assert.equal(audit.stats.anytlsCount, 3);
+  assert.equal(audit.stats.ipRulesMissingNoResolve, 2);
+  assert.equal(audit.stats.fakeIpWildcardBypass, true);
+  assert.equal(audit.stats.dnsServerCount, 4);
+  assert.ok(audit.findings.some(f => f.id === 'anytls-pool'));
+  assert.ok(audit.findings.some(f => f.id === 'ip-no-resolve'));
+
+  const out = mihomo.buildRuntimeYaml(sample, {
+    port: 7890,
+    ctrlPort: 19090,
+    secret: 'sec',
+    perfOptimize: true,
+    anytlsPool: true,
+    autoFailover: true,
+    hy2UpMbps: 80,
+    hy2DownMbps: 300,
+    forceSniffer: true,
+  });
+
+  assert.match(out, /^tcp-concurrent: true$/m);
+  assert.match(out, /^find-process-mode: off$/m);
+  assert.match(out, /^keep-alive-interval: 15$/m);
+  assert.match(out, /^keep-alive-idle: 600$/m);
+  assert.match(out, /^unified-delay: false$/m);
+  assert.match(out, /^  override-destination: true$/m);
+  assert.match(out, /min-idle-session: 2/);
+  assert.match(out, /idle-session-timeout: 300/);
+  assert.match(out, /up: 80, down: 300/);
+  assert.match(out, /⚡Auto-Best.*type: url-test/);
+  assert.doesNotMatch(out, /⚡Auto-Best.*剩余流量/);
+  assert.match(out, /name: Proxies, type: select, proxies: \['⚡Auto-Best', /);
+  assert.match(out, /'RULE-SET,geosite-google,AI'\n/);
+  assert.match(out, /'RULE-SET,geoip-cn,DIRECT,no-resolve'/);
+  assert.match(out, /'GEOIP,CN,DIRECT,no-resolve'/);
+  assert.match(out, /'IP-CIDR,10\.0\.0\.0\/8,DIRECT,no-resolve'\n/);
 });
