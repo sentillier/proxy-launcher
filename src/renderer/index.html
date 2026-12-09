@@ -160,6 +160,7 @@
         <span class="badge-pill" id="pbSourceBadge" hidden>—</span>
         <div class="ps-acts">
           <button type="button" class="btn-copy btn-primary" id="btnPbToggle" data-i18n="pb.start">启动 ProxyBridge</button>
+          <button type="button" class="btn-copy" id="btnPbRestart" hidden data-i18n="pb.restart">↻ 同步</button>
           <button type="button" class="btn-copy btn-action" id="btnPbTest" data-i18n="pb.test">测试</button>
           <button type="button" class="btn-copy" id="btnPbOpenUi" disabled data-i18n="pb.openUi">打开界面</button>
           <button type="button" class="btn-copy" id="btnPbConfig" data-i18n="pb.config">配置</button>
@@ -233,6 +234,7 @@
       <div class="deck-acts">
         <button type="button" class="btn-copy btn-icon" id="btnToggleIp" hidden data-i18n-title="toggleIp" aria-label="Toggle IP Visibility"></button>
         <button type="button" class="btn-copy" id="btnDiagnose" hidden data-i18n="reDiagnose">测速 / 刷新 IP</button>
+        <button type="button" class="btn-copy btn-action" id="btnBenchmark" hidden data-i18n="bench.btn">链路压测</button>
         <button type="button" class="btn-copy btn-primary" id="btnAddApp" data-i18n="app.add">+ 新增</button>
         <button type="button" class="btn-copy" id="btnImportApps" data-i18n="app.import">导入</button>
         <button type="button" class="btn-copy" id="btnExportApps" data-i18n="app.export">导出</button>
@@ -432,6 +434,20 @@
         </label>
       </div>
 
+      <div class="field field-full">
+        <span class="field-label" data-i18n="modal.routeMode">流量路由通道（与 Clash Verge 物理隔离）</span>
+        <div class="seg seg-inline" id="fRouteSeg" role="group">
+          <button type="button" data-route="auto" aria-pressed="true" data-i18n="route.auto">自动识别</button>
+          <button type="button" data-route="direct-mihomo" aria-pressed="false" data-i18n="route.direct">直连 CH01</button>
+          <button type="button" data-route="proxybridge" aria-pressed="false" data-i18n="route.pb">经 CH02 桥接</button>
+          <button type="button" data-route="hybrid" aria-pressed="false" data-i18n="route.hybrid">双保险</button>
+        </div>
+        <label class="switch-row" style="margin-top:6px;">
+          <input type="checkbox" id="fBlockQuic" checked>
+          <span data-i18n="modal.blockQuic">经 ProxyBridge 时阻断 QUIC (UDP:443)，秒切 HTTP/2 消除队头阻塞</span>
+        </label>
+      </div>
+
       <label class="field field-full">
         <span class="field-label" data-i18n="modal.args">自定义启动参数（空格或换行分隔，支持引号）</span>
         <textarea class="input mono textarea-sm" id="fArgs" rows="2" data-i18n-ph="modal.argsPh" spellcheck="false"></textarea>
@@ -520,6 +536,35 @@
       </div>
 
       <div class="field field-full">
+        <div class="cli-box">
+          <span class="field-label" data-i18n="mModal.perfTitle">低延迟与高可用引擎优化（仅写入隔离 runtime.yaml，绝不改源文件）</span>
+          <label class="switch-row">
+            <input type="checkbox" id="mPerfOptimize" checked>
+            <span data-i18n="mModal.perfOptimize">开启低延迟内核调优（tcp-concurrent · find-process-mode:off · IP 规则自动补 no-resolve · Sniffer SNI）</span>
+          </label>
+          <label class="switch-row">
+            <input type="checkbox" id="mAnytlsPool" checked>
+            <span data-i18n="mModal.anytlsPool">AnyTLS 会话池常驻预热（min-idle-session: 2 · idle-timeout: 300s，消除 30s 断流冷启动）</span>
+          </label>
+          <label class="switch-row">
+            <input type="checkbox" id="mAutoFailover" checked>
+            <span data-i18n="mModal.autoFailover">自动容灾择优（⚡Auto-Best url-test + unified-delay:false，单节点抖动自动切最快节点）</span>
+          </label>
+          <div class="modal-grid-2" style="margin-top:6px;">
+            <label class="field">
+              <span class="field-label" data-i18n="mModal.hy2Up">Hysteria2 上行校准 Mbps（留空不改）</span>
+              <input class="input mono" id="mHy2Up" type="number" min="1" max="10000" placeholder="50">
+            </label>
+            <label class="field">
+              <span class="field-label" data-i18n="mModal.hy2Down">Hysteria2 下行校准 Mbps（留空不改）</span>
+              <input class="input mono" id="mHy2Down" type="number" min="1" max="10000" placeholder="300">
+            </label>
+          </div>
+          <p class="field-hint mono" id="mAuditHint"></p>
+        </div>
+      </div>
+
+      <div class="field field-full">
         <label class="switch-row">
           <input type="checkbox" id="mStopOnQuit">
           <span data-i18n="mModal.stopOnQuit">关闭 Proxy Launcher 时自动停止 Mihomo（默认关闭：后台常驻，下次打开自动重连）</span>
@@ -581,6 +626,25 @@
           <span class="field-label" data-i18n="pbModal.cliArgs">CLI 自定义启动参数（纯手动输入）</span>
           <input class="input mono" id="pbCliArgs" type="text" data-i18n-ph="pbModal.cliArgsPh" spellcheck="false">
           <p class="field-hint" data-i18n="pbModal.cliArgsHint">默认：--profile Default。支持完整参数串（如 --profile Work --verbose 2），运行时禁用「打开界面」按钮。</p>
+        </div>
+      </div>
+
+      <div class="field field-full">
+        <div class="cli-box">
+          <span class="field-label" data-i18n="pbModal.managedTitle">零侵入动态托管与 Clash Verge 系统代理隔离</span>
+          <label class="switch-row">
+            <input type="checkbox" id="pbManagedProfile" checked>
+            <span data-i18n="pbModal.managedProfile">CLI 模式使用 --profile - 动态注入隔离规则（不改动 ProxyBridge GUI 配置，自动关日志锁）</span>
+          </label>
+          <label class="switch-row">
+            <input type="checkbox" id="pbReclaimSysProxy" checked>
+            <span data-i18n="pbModal.reclaimSysProxy">启用本地脱壳桥，精准夺回被 Clash Verge 系统代理截胡的受管原生 App（如 Gemini）</span>
+          </label>
+          <label class="switch-row">
+            <input type="checkbox" id="pbFastDnsOff" checked>
+            <span data-i18n="pbModal.fastDnsOff">关闭全系统 DNS 拦截（dnsEnabled: false，由明文域名 + Mihomo Sniffer 处理）</span>
+          </label>
+          <p class="field-hint mono" id="pbManagedHint"></p>
         </div>
       </div>
 

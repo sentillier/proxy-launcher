@@ -10,6 +10,7 @@ const mihomo = require('./core/mihomo');
 const proxybridge = require('./core/proxybridge');
 const mobilebridge = require('./core/mobilebridge');
 const tailscale = require('./core/tailscale');
+const unwrap = require('./core/unwrap-bridge');
 
 let win = null;
 let cfg = null;
@@ -17,6 +18,8 @@ let mihomoMgr = null;
 let pbMgr = null;
 let mbMgr = null;
 let tsMgr = null;
+let unwrapBridge = null;
+let lastRuntimePb = null;
 let lastBestProxy = null;
 let proxyScanInFlight = null;
 let lastProxyScanAt = 0;
@@ -31,6 +34,89 @@ const PREFLIGHT_CACHE_TTL_MS = 15000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const bootTime = () => Date.now() - os.uptime() * 1000;
 const endpointKey = ep => (ep ? `${ep.scheme}://${ep.host}:${ep.port}|${ep.kind}` : '');
+
+function buildRouteMetaByAppId() {
+  const out = {};
+  if (!cfg || !Array.isArray(cfg.data.apps)) return out;
+  for (const a of cfg.data.apps) {
+    out[a.id] = {
+      effectiveRouteMode: appResolve.resolveEffectiveRouteMode(a),
+      processNames: appResolve.extractAppProcessNames(a),
+      chromiumAutoInjected: launch.shouldInjectChromiumFlags(a),
+    };
+  }
+  return out;
+}
+
+async function syncUnwrapAndPbProfile({ restartPbIfManaged = false } = {}) {
+  if (!cfg || !pbMgr) return null;
+  if (!unwrapBridge) unwrapBridge = unwrap.createUnwrapBridge();
+
+  const pbCfg = cfg.data.proxybridge || {};
+  const isMihomo = cfg.data.proxyMode === 'mihomo';
+  const upstreamHost = (!isMihomo && lastBestProxy && lastBestProxy.host) ? lastBestProxy.host : '127.0.0.1';
+  const upstreamPort = (!isMihomo && lastBestProxy && lastBestProxy.port)
+    ? Number(lastBestProxy.port)
+    : Number(cfg.data.mihomo?.port || 7890);
+
+  const curStatus = unwrapBridge.getStatus();
+  const desiredPort = Number(pbCfg.unwrapPort) || 17890;
+  const conflicts = pbCfg.reclaimSysProxy !== false
+    ? proxy.detectConflictingSystemProxyPorts({ excludePorts: [upstreamPort, curStatus.port || desiredPort, desiredPort] })
+    : { ports: [], endpoints: [] };
+
+  if (!curStatus.running) {
+    await unwrapBridge.start({
+      port: desiredPort,
+      host: '127.0.0.1',
+      upstreamHost,
+      upstreamPort,
+      trapPorts: conflicts.ports,
+      fallbackToRandom: true,
+    });
+  } else {
+    unwrapBridge.updateTargets({
+      upstreamHost,
+      upstreamPort,
+      trapPorts: conflicts.ports,
+    });
+  }
+
+  const activeBridge = unwrapBridge.getStatus();
+  lastRuntimePb = proxybridge.buildRuntimePbProfile({
+    apps: cfg.data.apps,
+    proxyHost: activeBridge.host || '127.0.0.1',
+    proxyPort: activeBridge.port || desiredPort,
+    trapPorts: activeBridge.trapPorts,
+    dnsEnabled: pbCfg.fastDnsOff === false,
+  });
+  pbMgr.writeRuntimeProfile(lastRuntimePb.profile);
+
+  if (
+    restartPbIfManaged
+    && process.platform === 'darwin'
+    && pbCfg.mode === 'cli'
+    && pbCfg.managedProfile !== false
+  ) {
+    const liveSt = await pbMgr.getStatus(pbCfg, cfg.data.proxybridgeRuntime);
+    if (liveSt.running && liveSt.mode === 'cli') {
+      const rRes = await pbMgr.restart(pbCfg, cfg.data.proxybridgeRuntime, {
+        runtimeProfile: lastRuntimePb.profile,
+      });
+      if (rRes.ok && rRes.pid) {
+        cfg.setProxyBridgeRuntime({
+          pid: rRes.pid,
+          mode: 'cli',
+          at: rRes.at || Date.now(),
+          bootAt: rRes.bootAt || bootTime(),
+        });
+        log('ok', 'log.pbSynced', { rules: lastRuntimePb.ruleCount, traps: activeBridge.trapPorts.join(',') || 'none' });
+      }
+    }
+  }
+
+  return { unwrapStatus: activeBridge, runtimePb: lastRuntimePb };
+}
 
 function forgetLaunched(appId) {
   launchedMap.delete(appId);
@@ -103,7 +189,15 @@ function processStatus() {
       if (tailscaleStatus && !tailscaleStatus.skipped && !tailscaleStatus.running && !tailscaleStatus.guiRunning && cfg.data.tailscaleRuntime) {
         cfg.setTailscaleRuntime(null);
       }
-      return { byAppId, mihomoStatus, proxybridgeStatus, mobilebridgeStatus, tailscaleStatus };
+      return {
+        byAppId,
+        routeMetaByAppId: buildRouteMetaByAppId(),
+        unwrapStatus: unwrapBridge ? unwrapBridge.getStatus() : null,
+        mihomoStatus,
+        proxybridgeStatus,
+        mobilebridgeStatus,
+        tailscaleStatus,
+      };
     })().finally(() => { statusInFlight = null; });
   }
   return statusInFlight;
@@ -220,6 +314,7 @@ function createWindow() {
 }
 
 ipcMain.handle('boot', async () => {
+  await syncUnwrapAndPbProfile();
   const list = await launch.listProcesses();
   const mbVisible = !cfg.data.uiPanels || cfg.data.uiPanels.mobilebridge !== false;
   const tsVisible = !cfg.data.uiPanels || cfg.data.uiPanels.tailscale !== false;
@@ -256,6 +351,8 @@ ipcMain.handle('boot', async () => {
     name: APP_NAME,
     noProxy: launch.NO_PROXY_VALUE,
     templates: appResolve.TEMPLATE_META,
+    routeMetaByAppId: buildRouteMetaByAppId(),
+    unwrapStatus: unwrapBridge ? unwrapBridge.getStatus() : null,
     mihomoStatus,
     proxybridgeStatus,
     mobilebridgeStatus,
@@ -319,9 +416,12 @@ ipcMain.handle('probe', async () => {
 
   const statusRes = await processStatus();
   out.byAppId = statusRes.byAppId;
+  out.routeMetaByAppId = statusRes.routeMetaByAppId;
+  out.unwrapStatus = statusRes.unwrapStatus;
   out.proxybridgeStatus = statusRes.proxybridgeStatus;
   out.mobilebridgeStatus = statusRes.mobilebridgeStatus;
   out.tailscaleStatus = statusRes.tailscaleStatus;
+  await syncUnwrapAndPbProfile();
 
   const active = cfg.data.apps.find(a => a.id === cfg.data.activeAppId) || cfg.data.apps[0];
   if (active && active.kind === 'desktop') {
@@ -538,11 +638,13 @@ ipcMain.handle('app:save', async (e, payload) => {
   try {
     const saved = cfg.saveApp(payload);
     log('ok', 'log.appSaved', { name: saved.name, kind: saved.kind });
+    await syncUnwrapAndPbProfile({ restartPbIfManaged: true });
     return {
       ok: true,
       app: saved,
       apps: cfg.data.apps,
       activeAppId: cfg.data.activeAppId,
+      routeMetaByAppId: buildRouteMetaByAppId(),
       status: await processStatus(),
     };
   } catch (err) {
@@ -556,10 +658,12 @@ ipcMain.handle('app:delete', async (e, payload) => {
   launchedMap.delete(appId);
   const apps = cfg.deleteApp(appId);
   if (target) log('warn', 'log.appDeleted', { name: target.name });
+  await syncUnwrapAndPbProfile({ restartPbIfManaged: true });
   return {
     ok: true,
     apps,
     activeAppId: cfg.data.activeAppId,
+    routeMetaByAppId: buildRouteMetaByAppId(),
     status: await processStatus(),
   };
 });
@@ -618,7 +722,8 @@ ipcMain.handle('app:import-json', async () => {
     const parsed = JSON.parse(raw);
     const res = cfg.importAppsPayload(parsed);
     log('ok', 'log.appsImported', { imported: res.imported, updated: res.updated, total: res.total });
-    return { ok: true, ...res, status: await processStatus() };
+    await syncUnwrapAndPbProfile({ restartPbIfManaged: true });
+    return { ok: true, ...res, routeMetaByAppId: buildRouteMetaByAppId(), status: await processStatus() };
   } catch (err) {
     log('err', 'log.appsImportFail', { reason: err.message });
     return { ok: false, error: err.message };
@@ -698,6 +803,32 @@ ipcMain.handle('diagnose-network', async () => {
   return { pings, ipInfo, proxy: best };
 });
 
+ipcMain.handle('chain:benchmark', async () => {
+  let best = lastBestProxy;
+  if (!best) {
+    const scanRes = await scanActiveProxy();
+    best = scanRes.best;
+  }
+  if (!best) {
+    log('warn', 'log.benchNoProxy');
+    return { ok: false, reason: 'No active proxy endpoint' };
+  }
+  log('sys', 'log.benchStart', { ep: launch.redact(best) });
+  const res = await proxy.benchmarkProxyChain(best, { samples: 5 });
+  if (res.ok) {
+    log('ok', 'log.benchDone', {
+      httpMs: res.localHttpMs ?? '—',
+      socksMs: res.localSocksMs ?? '—',
+      coldMs: res.coldMs,
+      warmMs: res.warmMs,
+      ratio: res.speedupRatio ? `${res.speedupRatio}x` : '—',
+    });
+  } else {
+    log('err', 'log.benchFail', { reason: res.reason || 'failed' });
+  }
+  return res;
+});
+
 ipcMain.handle('get-proxy-commands', async () => {
   let best = lastBestProxy;
   if (!best) {
@@ -707,17 +838,19 @@ ipcMain.handle('get-proxy-commands', async () => {
   return launch.buildProxyCommands(best);
 });
 
-ipcMain.handle('set-proxy', (e, url) => {
+ipcMain.handle('set-proxy', async (e, url) => {
   cfg.set({ proxyUrl: url || null });
   invalidateProxyCache();
+  await syncUnwrapAndPbProfile();
   log('ok', url ? 'log.manualProxy' : 'log.clearedProxy', url && { url });
   return cfg.data;
 });
 
-ipcMain.handle('set-proxy-mode', (e, mode) => {
+ipcMain.handle('set-proxy-mode', async (e, mode) => {
   const nextMode = mode === 'external' ? 'external' : 'mihomo';
   cfg.set({ proxyMode: nextMode });
   invalidateProxyCache();
+  await syncUnwrapAndPbProfile();
   log('sys', nextMode === 'mihomo' ? 'log.modeMihomo' : 'log.modeExternal', { port: cfg.data.mihomo.port });
   return { ok: true, proxyMode: cfg.data.proxyMode };
 });
@@ -755,10 +888,15 @@ ipcMain.handle('mihomo:save-config', async (e, payload) => {
     cfg.setMihomo({ secret: mihomo.generateSecret() });
   }
   invalidateProxyCache();
+  await syncUnwrapAndPbProfile();
   log('ok', 'log.mihomoConfigSaved', { port: cfg.data.mihomo.port, ctrlPort: cfg.data.mihomo.ctrlPort });
   const list = await launch.listProcesses();
   const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
   return { ok: true, mihomo: cfg.data.mihomo, status };
+});
+
+ipcMain.handle('mihomo:audit', async () => {
+  return mihomoMgr.auditSourceConfig(cfg.data.mihomo);
 });
 
 ipcMain.handle('mihomo:start', async () => {
@@ -778,6 +916,7 @@ ipcMain.handle('mihomo:start', async () => {
     });
   }
   invalidateProxyCache();
+  await syncUnwrapAndPbProfile();
   const list = await launch.listProcesses();
   const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
   log('ok', 'log.mihomoStarted', {
@@ -793,6 +932,7 @@ ipcMain.handle('mihomo:stop', async () => {
   await mihomoMgr.stop(cfg.data.mihomo, cfg.data.mihomoRuntime);
   cfg.setMihomoRuntime(null);
   invalidateProxyCache();
+  await syncUnwrapAndPbProfile();
   const list = await launch.listProcesses();
   const status = await mihomoMgr.getStatus(cfg.data.mihomo, null, list);
   log('warn', 'log.mihomoStopped', { pid: oldPid || '—' });
@@ -816,6 +956,7 @@ ipcMain.handle('mihomo:restart', async () => {
     });
   }
   invalidateProxyCache();
+  await syncUnwrapAndPbProfile();
   const list = await launch.listProcesses();
   const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
   log('ok', res.reloaded ? 'log.mihomoReloaded' : 'log.mihomoStarted', {
@@ -930,6 +1071,7 @@ ipcMain.handle('proxybridge:save-config', async (e, payload) => {
     return { ok: false, errKey: 'err.pbInvalidTestUrl' };
   }
   const saved = cfg.setProxyBridge(payload);
+  await syncUnwrapAndPbProfile({ restartPbIfManaged: true });
   const list = await launch.listProcesses();
   const status = await pbMgr.getStatus(saved, cfg.data.proxybridgeRuntime, list, {
     includeExt: true,
@@ -937,18 +1079,26 @@ ipcMain.handle('proxybridge:save-config', async (e, payload) => {
   });
   log('ok', 'log.pbConfigSaved', {
     mode: saved.mode.toUpperCase(),
-    args: saved.mode === 'cli' ? saved.cliArgs : 'GUI',
+    args: saved.mode === 'cli'
+      ? (saved.managedProfile !== false ? 'managed(--profile -)' : saved.cliArgs)
+      : 'GUI',
   });
-  return { ok: true, proxybridge: saved, status };
+  return { ok: true, proxybridge: saved, status, unwrapStatus: unwrapBridge ? unwrapBridge.getStatus() : null };
 });
 
 ipcMain.handle('proxybridge:start', async () => {
   const pbCfg = cfg.data.proxybridge;
+  const syncRes = await syncUnwrapAndPbProfile();
+  const useManaged = Boolean(process.platform === 'darwin' && pbCfg.mode === 'cli' && pbCfg.managedProfile !== false);
   log('sys', 'log.pbStarting', {
     mode: pbCfg.mode.toUpperCase(),
-    detail: pbCfg.mode === 'cli' ? pbCfg.cliArgs : (pbCfg.guiPath || 'auto'),
+    detail: pbCfg.mode === 'cli'
+      ? (useManaged ? `managed(${syncRes?.runtimePb?.ruleCount || 0} rules)` : pbCfg.cliArgs)
+      : (pbCfg.guiPath || 'auto'),
   });
-  const res = await pbMgr.start(pbCfg, cfg.data.proxybridgeRuntime);
+  const res = await pbMgr.start(pbCfg, cfg.data.proxybridgeRuntime, {
+    runtimeProfile: useManaged ? syncRes?.runtimePb?.profile : null,
+  });
   if (!res.ok) {
     if (res.errKey === 'err.pbMutexCliRunning') {
       log('err', 'log.pbMutexCli');
@@ -982,7 +1132,44 @@ ipcMain.handle('proxybridge:start', async () => {
       log('warn', 'log.pbUpstreamMihomoStopped', { port: cfg.data.mihomo.port });
     }
   }
-  return { ok: true, status };
+  return { ok: true, status, unwrapStatus: unwrapBridge ? unwrapBridge.getStatus() : null };
+});
+
+ipcMain.handle('proxybridge:restart', async () => {
+  const pbCfg = cfg.data.proxybridge;
+  const syncRes = await syncUnwrapAndPbProfile();
+  const useManaged = Boolean(process.platform === 'darwin' && pbCfg.mode === 'cli' && pbCfg.managedProfile !== false);
+  log('sys', 'log.pbStarting', {
+    mode: pbCfg.mode.toUpperCase(),
+    detail: pbCfg.mode === 'cli'
+      ? (useManaged ? `managed(${syncRes?.runtimePb?.ruleCount || 0} rules)` : pbCfg.cliArgs)
+      : (pbCfg.guiPath || 'auto'),
+  });
+  const res = await pbMgr.restart(pbCfg, cfg.data.proxybridgeRuntime, {
+    runtimeProfile: useManaged ? syncRes?.runtimePb?.profile : null,
+  });
+  if (!res.ok) {
+    log('err', 'log.pbStartFail', { reason: res.reason || res.errKey });
+    return res;
+  }
+  if (res.pid) {
+    cfg.setProxyBridgeRuntime({
+      pid: res.pid,
+      mode: res.mode,
+      at: res.at,
+      bootAt: res.bootAt,
+    });
+  }
+  const list = await launch.listProcesses();
+  const status = await pbMgr.getStatus(cfg.data.proxybridge, cfg.data.proxybridgeRuntime, list, {
+    includeExt: true,
+    includeVersion: true,
+  });
+  log('ok', 'log.pbStarted', {
+    mode: (status.mode || res.mode || pbCfg.mode).toUpperCase(),
+    pid: status.pid || res.pid || '—',
+  });
+  return { ok: true, status, unwrapStatus: unwrapBridge ? unwrapBridge.getStatus() : null };
 });
 
 ipcMain.handle('proxybridge:stop', async () => {
@@ -1429,6 +1616,8 @@ app.whenReady().then(() => {
   tsMgr = tailscale.createManager(path.join(app.getPath('userData'), 'tailscale'), {
     openExternal: url => shell.openExternal(url),
   });
+  unwrapBridge = unwrap.createUnwrapBridge();
+  syncUnwrapAndPbProfile().catch(() => {});
   if (!cfg.data.mihomo.secret) {
     cfg.setMihomo({ secret: mihomo.generateSecret() });
   }
@@ -1446,6 +1635,9 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  if (unwrapBridge) {
+    unwrapBridge.stop().catch(() => {});
+  }
   if (cfg && cfg.data.mihomo && cfg.data.mihomo.stopOnQuit && cfg.data.mihomoRuntime && mihomoMgr) {
     mihomoMgr.stop(cfg.data.mihomo, cfg.data.mihomoRuntime, { sync: true });
     cfg.setMihomoRuntime(null);

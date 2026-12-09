@@ -19,7 +19,7 @@ const els = {
   nodePhone: $('nodePhone'), topoPhoneRtt: $('topoPhoneRtt'), topoPhoneSub: $('topoPhoneSub'),
   laneGoogle: $('laneGoogle'), laneGithub: $('laneGithub'), laneCloudflare: $('laneCloudflare'), laneOpenai: $('laneOpenai'),
   rttGoogle: $('rttGoogle'), rttGithub: $('rttGithub'), rttCloudflare: $('rttCloudflare'), rttOpenai: $('rttOpenai'),
-  btnToggleIp: $('btnToggleIp'), btnDiagnose: $('btnDiagnose'),
+  btnToggleIp: $('btnToggleIp'), btnDiagnose: $('btnDiagnose'), btnBenchmark: $('btnBenchmark'),
   proxyModeSeg: $('proxyModeSeg'),
   ch01: $('ch01'), ch01Value: $('ch01Value'), ch01Meta: $('ch01Meta'),
   mihomoRow: $('mihomoRow'), extProxyRow: $('extProxyRow'),
@@ -29,7 +29,7 @@ const els = {
   btnMihomoConfig: $('btnMihomoConfig'),
   mihomoMetaBin: $('mihomoMetaBin'), mihomoMetaSource: $('mihomoMetaSource'), mihomoMetaStrict: $('mihomoMetaStrict'),
   ch02: $('ch02'), pbStatusVal: $('pbStatusVal'), pbModeBadge: $('pbModeBadge'), pbSourceBadge: $('pbSourceBadge'),
-  btnPbToggle: $('btnPbToggle'), btnPbTest: $('btnPbTest'), btnPbOpenUi: $('btnPbOpenUi'), btnPbConfig: $('btnPbConfig'),
+  btnPbToggle: $('btnPbToggle'), btnPbRestart: $('btnPbRestart'), btnPbTest: $('btnPbTest'), btnPbOpenUi: $('btnPbOpenUi'), btnPbConfig: $('btnPbConfig'),
   pbMetaVer: $('pbMetaVer'), pbMetaExt: $('pbMetaExt'), pbMetaCfg: $('pbMetaCfg'), pbMetaTest: $('pbMetaTest'),
   ch03: $('ch03'), mbStatusVal: $('mbStatusVal'), mbModeBadge: $('mbModeBadge'), mbTunnelBadge: $('mbTunnelBadge'),
   btnMbToggle: $('btnMbToggle'), btnMbRestart: $('btnMbRestart'), btnMbDoctor: $('btnMbDoctor'), btnMbConfig: $('btnMbConfig'),
@@ -48,6 +48,7 @@ const els = {
   templateHint: $('templateHint'), fName: $('fName'), fKindSeg: $('fKindSeg'),
   fPath: $('fPath'), btnPickPath: $('btnPickPath'), fBundleHint: $('fBundleHint'),
   fChromiumRow: $('fChromiumRow'), fChromium: $('fChromium'),
+  fRouteSeg: $('fRouteSeg'), fBlockQuic: $('fBlockQuic'),
   fArgs: $('fArgs'), fEnv: $('fEnv'), modalErr: $('modalErr'),
   btnModalClose: $('btnModalClose'), btnModalDelete: $('btnModalDelete'),
   btnModalCancel: $('btnModalCancel'), btnModalSave: $('btnModalSave'),
@@ -58,12 +59,15 @@ const els = {
   mSubUrl: $('mSubUrl'), mLocalYaml: $('mLocalYaml'), btnPickMihomoYaml: $('btnPickMihomoYaml'),
   mPort: $('mPort'), mCtrlPort: $('mCtrlPort'), mSecret: $('mSecret'),
   mOverridePreview: $('mOverridePreview'), mStopOnQuit: $('mStopOnQuit'),
+  mPerfOptimize: $('mPerfOptimize'), mAnytlsPool: $('mAnytlsPool'), mAutoFailover: $('mAutoFailover'),
+  mHy2Up: $('mHy2Up'), mHy2Down: $('mHy2Down'), mAuditHint: $('mAuditHint'),
   mModalErr: $('mModalErr'), btnMihomoModalCancel: $('btnMihomoModalCancel'), btnMihomoModalSave: $('btnMihomoModalSave'),
 
   pbModal: $('proxybridgeModal'), btnPbModalClose: $('btnPbModalClose'),
   pbModeSeg: $('pbModeSeg'), pbGuiPath: $('pbGuiPath'), btnPickPbGui: $('btnPickPbGui'), pbGuiHint: $('pbGuiHint'),
   pbCliPath: $('pbCliPath'), btnPickPbCli: $('btnPickPbCli'), pbCliHint: $('pbCliHint'),
   pbCliArgsBox: $('pbCliArgsBox'), pbCliArgs: $('pbCliArgs'), pbTestUrl: $('pbTestUrl'), pbStopOnQuit: $('pbStopOnQuit'),
+  pbManagedProfile: $('pbManagedProfile'), pbReclaimSysProxy: $('pbReclaimSysProxy'), pbFastDnsOff: $('pbFastDnsOff'), pbManagedHint: $('pbManagedHint'),
   pbModalErr: $('pbModalErr'), btnPbModalCancel: $('btnPbModalCancel'), btnPbModalSave: $('btnPbModalSave'),
 
   mbModal: $('mobilebridgeModal'), btnMbModalClose: $('btnMbModalClose'),
@@ -181,18 +185,29 @@ const state = {
     secret: '',
     stopOnQuit: false,
     lastSubUpdatedAt: null,
+    perfOptimize: true,
+    anytlsPool: true,
+    autoFailover: true,
+    hy2UpMbps: null,
+    hy2DownMbps: null,
   },
   mihomoStatus: null,
   mihomoBusy: null, // 'starting' | 'stopping' | 'restarting' | 'updating' | null
   pbConfig: {
-    mode: 'gui',
+    mode: 'cli',
     guiPath: '',
     cliPath: '',
     cliArgs: '--profile Default',
     stopOnQuit: false,
     testUrl: 'https://www.google.com/generate_204',
+    managedProfile: true,
+    fastDnsOff: true,
+    reclaimSysProxy: true,
+    unwrapPort: 17890,
   },
   pbStatus: null,
+  unwrapStatus: null,
+  routeMetaByAppId: {},
   pbBusy: null, // 'starting' | 'stopping' | 'testing' | null
   pbLastTest: '—',
   pbLastTestOk: null,
@@ -236,10 +251,11 @@ const state = {
   ipInfo: { direct: null, proxy: null },
   pings: [],
   diagnosing: false,
+  benchmarking: false,
   ipMasked: localStorage.getItem('pl.ipMasked') !== 'false',
   probing: false,
   logs: [],
-  modal: { open: false, editId: null, kind: 'desktop', bundlePath: null, templateId: null },
+  modal: { open: false, editId: null, kind: 'desktop', routeMode: 'auto', bundlePath: null, templateId: null },
   mihomoModal: { open: false, sourceType: 'url' },
   pbModal: { open: false, mode: 'gui' },
   mbModal: { open: false, launchMode: 'serve' },
@@ -252,6 +268,14 @@ const url = ep => ep && `${ep.scheme}://${ep.host}:${ep.port}`;
 const activeApp = () => state.apps.find(a => a.id === state.activeAppId) || state.apps[0] || null;
 const appStatus = id => state.statusByAppId[id] || { exists: true, running: [], launchedPid: null, sessions: [] };
 const cardState = id => state.cardStateByAppId[id] || { busy: null, stage: '', error: '' };
+function effectiveRouteOf(app) {
+  if (!app) return 'proxybridge';
+  const meta = state.routeMetaByAppId && state.routeMetaByAppId[app.id];
+  if (meta && meta.effectiveRouteMode) return meta.effectiveRouteMode;
+  if (app.routeMode && app.routeMode !== 'auto') return app.routeMode;
+  if (app.kind === 'cli') return 'direct-mihomo';
+  return app.injectChromiumFlags ? 'direct-mihomo' : 'proxybridge';
+}
 
 /* --- theme & language ----------------------------------------------------- */
 
@@ -375,6 +399,12 @@ function setState(el, s) { if (el) el.dataset.state = s; }
 
 function applyStatus(res, render = true) {
   state.statusByAppId = (res && res.byAppId) || {};
+  if (res && res.routeMetaByAppId) {
+    state.routeMetaByAppId = res.routeMetaByAppId;
+  }
+  if (res && res.unwrapStatus) {
+    state.unwrapStatus = res.unwrapStatus;
+  }
   if (res && res.proxybridgeStatus) {
     state.pbStatus = res.proxybridgeStatus;
   }
@@ -534,6 +564,7 @@ function renderUiPanels() {
   if (els.topoScroll) els.topoScroll.hidden = !showTunnel;
   if (els.btnToggleIp) els.btnToggleIp.hidden = !showTunnel;
   if (els.btnDiagnose) els.btnDiagnose.hidden = !showTunnel;
+  if (els.btnBenchmark) els.btnBenchmark.hidden = !showTunnel;
   if (els.deckTitleEn) els.deckTitleEn.textContent = showTunnel ? 'TOPOLOGY & LAUNCH DECK' : 'LAUNCH DECK';
   if (els.deckTitleCn) els.deckTitleCn.textContent = showTunnel ? `／ ${t('g.topoDeck')}` : `／ ${t('g.deck')}`;
   if (els.panelEnvmap) els.panelEnvmap.hidden = !showEnv;
@@ -623,6 +654,10 @@ function renderProxyBridge() {
 
   els.btnPbTest.disabled = Boolean(busy);
   els.btnPbTest.textContent = t(busy === 'testing' ? 'pb.testing' : 'pb.test');
+  if (els.btnPbRestart) {
+    els.btnPbRestart.hidden = !running && !ps.configMismatch;
+    els.btnPbRestart.disabled = Boolean(busy);
+  }
 
   const cliMutex = running && activeMode === 'cli';
   els.btnPbOpenUi.disabled = !running || cliMutex || Boolean(busy);
@@ -658,8 +693,13 @@ function renderProxyBridge() {
   }
 
   let cfgSummary = cfgMode === 'cli'
-    ? `Cfg: CLI (${pc.cliArgs || '--profile Default'})`
+    ? (pc.managedProfile !== false && state.platform === 'darwin'
+      ? `Cfg: CLI (--profile - · ${ps.runtimeProfileSummary ? `${ps.runtimeProfileSummary.ruleCount} rules` : 'managed'})`
+      : `Cfg: CLI (${pc.cliArgs || '--profile Default'})`)
     : `Cfg: GUI (${ps.guiBundlePath || ps.guiPath || pc.guiPath || 'auto'})`;
+  if (state.unwrapStatus && Array.isArray(state.unwrapStatus.trapPorts) && state.unwrapStatus.trapPorts.length) {
+    cfgSummary += ` · Trap:${state.unwrapStatus.trapPorts.join(',')}→:${state.unwrapStatus.port}`;
+  }
   if (ps.configMismatch) {
     cfgSummary += t('pb.cfgMismatch');
     els.pbMetaCfg.className = 'warn';
@@ -1021,10 +1061,23 @@ function drawTopologyWires() {
   const tsRunning = Boolean(state.tsStatus && state.tsStatus.running);
   const tsBusy = Boolean(state.tsBusy);
 
-  // 1. Outbound: Each App card right edge -> CH02 ProxyBridge left edge
+  // 1. Outbound: route-aware wiring (direct-mihomo -> CH01, proxybridge -> CH02, hybrid -> both)
   const appCards = [...(els.topoAppList ? els.topoAppList.querySelectorAll('.app-card[data-app-id]') : [])];
   let mobileSrcBox = null;
-  appCards.forEach((el, idx) => {
+  let directIdx = 0;
+  let pbIdx = 0;
+  const directCount = appCards.filter(el => {
+    const a = state.apps.find(x => x.id === el.dataset.appId);
+    const rm = effectiveRouteOf(a);
+    return rm === 'direct-mihomo' || rm === 'hybrid';
+  }).length;
+  const pbCount = appCards.filter(el => {
+    const a = state.apps.find(x => x.id === el.dataset.appId);
+    const rm = effectiveRouteOf(a);
+    return rm === 'proxybridge' || rm === 'hybrid';
+  }).length;
+
+  appCards.forEach(el => {
     const app = state.apps.find(a => a.id === el.dataset.appId);
     const box = rel(el);
     if (!box || !app) return;
@@ -1041,17 +1094,28 @@ function drawTopologyWires() {
     const isActive = isLaunched || (isCli && sessions.length > 0);
     const isStale = !isCli && !isLaunched && running.length > 0;
     const isMissing = st.exists === false;
+    const route = effectiveRouteOf(app);
 
-    let tone = 'idle';
-    if (cs.busy || (isActive && (state.diagnosing || pbBusy))) tone = 'scan';
-    else if (isStale || isMissing) tone = 'dead';
-    else if (isActive) {
-      if (!pbRunning) tone = 'idle';
-      else tone = ch01Ok ? 'live' : 'dead';
+    const resolveTone = requiresPb => {
+      if (cs.busy || (isActive && (state.diagnosing || (requiresPb && pbBusy)))) return 'scan';
+      if (isStale || isMissing) return 'dead';
+      if (isActive) {
+        if (requiresPb && !pbRunning) return 'idle';
+        return ch01Ok ? 'live' : 'dead';
+      }
+      return 'idle';
+    };
+
+    if (route === 'direct-mihomo' || route === 'hybrid') {
+      const targetY = ch01Box.cy + (directIdx - (Math.max(1, directCount) - 1) / 2) * 7;
+      directIdx += 1;
+      addTopoCurve(svg, topoBezierH(box.right, box.cy, ch01Box.left - 3, targetY), resolveTone(false));
     }
-
-    const spreadY = ch02Box.cy + (idx - (appCards.length - 1) / 2) * 7;
-    addTopoCurve(svg, topoBezierH(box.right, box.cy, ch02Box.left - 3, spreadY), tone);
+    if (route === 'proxybridge' || route === 'hybrid') {
+      const spreadY = ch02Box.cy + (pbIdx - (Math.max(1, pbCount) - 1) / 2) * 7;
+      pbIdx += 1;
+      addTopoCurve(svg, topoBezierH(box.right, box.cy, ch02Box.left - 3, spreadY), resolveTone(true));
+    }
   });
 
   // 2. CH02 ProxyBridge top edge -> CH01 Mihomo bottom edge
@@ -1160,7 +1224,16 @@ function renderTunnel() {
   if (els.topoPbMode) els.topoPbMode.textContent = pbMode;
   if (els.topoPbSub) {
     if (pbRunning) {
-      els.topoPbSub.textContent = b ? t('topo.pbForward', { mode: pbMode }) : t('topo.pbUpstreamDown');
+      const traps = state.unwrapStatus && Array.isArray(state.unwrapStatus.trapPorts) ? state.unwrapStatus.trapPorts : [];
+      if (b && traps.length && state.unwrapStatus && state.unwrapStatus.port) {
+        els.topoPbSub.textContent = t('topo.pbTrapIsolated', {
+          mode: pbMode,
+          traps: traps.map(p => `:${p}`).join(','),
+          port: state.unwrapStatus.port,
+        });
+      } else {
+        els.topoPbSub.textContent = b ? t('topo.pbForward', { mode: pbMode }) : t('topo.pbUpstreamDown');
+      }
     } else {
       els.topoPbSub.textContent = t('topo.pbIdle');
     }
@@ -1290,9 +1363,18 @@ function renderTunnel() {
 
 function buildAppTags(app) {
   const tags = [];
+  const route = effectiveRouteOf(app);
+  const routeKey = route === 'direct-mihomo'
+    ? 'card.tagRouteDirect'
+    : (route === 'hybrid' ? 'card.tagRouteHybrid' : 'card.tagRoutePb');
+  tags.push({ text: t(routeKey), cls: route === 'direct-mihomo' ? 'env' : '' });
+  if ((route === 'proxybridge' || route === 'hybrid') && app.blockQuic !== false) {
+    tags.push({ text: t('card.tagNoQuic'), cls: '' });
+  }
+  const meta = state.routeMetaByAppId && state.routeMetaByAppId[app.id];
   if (app.kind === 'cli') {
     tags.push({ text: t('card.tagTerminal'), cls: '' });
-  } else if (app.injectChromiumFlags) {
+  } else if (app.injectChromiumFlags || (meta && meta.chromiumAutoInjected)) {
     tags.push({ text: t('card.tagChromium'), cls: '' });
   } else {
     tags.push({ text: t('card.tagNative'), cls: '' });
@@ -1657,7 +1739,11 @@ function renderEnv() {
   }));
 
   const args = [];
-  if (app && app.kind === 'desktop' && app.injectChromiumFlags && b) {
+  const meta = app && state.routeMetaByAppId && state.routeMetaByAppId[app.id];
+  const shouldInjectFlags = Boolean(
+    app && app.kind === 'desktop' && b && (app.injectChromiumFlags || (meta && meta.chromiumAutoInjected)),
+  );
+  if (shouldInjectFlags) {
     const scheme = b.kind === 'socks5' ? 'socks5' : 'http';
     args.push(`--proxy-server=${scheme}://${b.host}:${b.port}`, '--proxy-bypass-list=localhost;127.0.0.1;[::1]');
   }
@@ -1801,6 +1887,8 @@ async function doProbe() {
   state.noProxy = res.noProxy || state.noProxy;
   if (res.mihomoStatus) state.mihomoStatus = res.mihomoStatus;
   if (res.proxybridgeStatus) state.pbStatus = res.proxybridgeStatus;
+  if (res.unwrapStatus) state.unwrapStatus = res.unwrapStatus;
+  if (res.routeMetaByAppId) state.routeMetaByAppId = res.routeMetaByAppId;
   if (res.mobilebridgeStatus && !res.mobilebridgeStatus.skipped) state.mbStatus = res.mobilebridgeStatus;
   if (res.tailscaleStatus && !res.tailscaleStatus.skipped) state.tsStatus = res.tailscaleStatus;
   state.lockedReason = res.lockedReason || null;
@@ -1939,6 +2027,15 @@ function syncModalKind(kind) {
   els.fChromiumRow.hidden = state.modal.kind === 'cli';
 }
 
+function syncModalRouteMode(routeMode) {
+  const mode = ['auto', 'direct-mihomo', 'proxybridge', 'hybrid'].includes(routeMode) ? routeMode : 'auto';
+  state.modal.routeMode = mode;
+  if (els.fRouteSeg) {
+    els.fRouteSeg.querySelectorAll('button[data-route]').forEach(b =>
+      b.setAttribute('aria-pressed', String(b.dataset.route === mode)));
+  }
+}
+
 function renderTemplateButtons() {
   els.templateBar.replaceChildren();
   for (const tpl of state.templates) {
@@ -1957,6 +2054,8 @@ async function applyTemplate(templateId) {
   const res = await window.launcher.detectTemplate({ templateId });
   els.fName.value = res.name || '';
   syncModalKind(res.kind || 'desktop');
+  syncModalRouteMode(res.routeMode || 'auto');
+  if (els.fBlockQuic) els.fBlockQuic.checked = res.blockQuic !== false;
   els.fPath.value = res.path || '';
   state.modal.bundlePath = res.bundlePath || null;
   els.fChromium.checked = res.injectChromiumFlags !== false;
@@ -1991,6 +2090,8 @@ function openAppModal(editApp) {
   if (editApp) {
     els.fName.value = editApp.name || '';
     syncModalKind(editApp.kind || 'desktop');
+    syncModalRouteMode(editApp.routeMode || 'auto');
+    if (els.fBlockQuic) els.fBlockQuic.checked = editApp.blockQuic !== false;
     els.fPath.value = editApp.path || '';
     els.fChromium.checked = editApp.injectChromiumFlags !== false;
     els.fArgs.value = formatArgsString(editApp.extraArgs || []);
@@ -2004,6 +2105,8 @@ function openAppModal(editApp) {
   } else {
     els.fName.value = '';
     syncModalKind('desktop');
+    syncModalRouteMode('auto');
+    if (els.fBlockQuic) els.fBlockQuic.checked = true;
     els.fPath.value = '';
     els.fChromium.checked = true;
     els.fArgs.value = '';
@@ -2024,6 +2127,12 @@ els.fKindSeg.addEventListener('click', e => {
   const b = e.target.closest('button[data-kind]');
   if (b) syncModalKind(b.dataset.kind);
 });
+if (els.fRouteSeg) {
+  els.fRouteSeg.addEventListener('click', e => {
+    const b = e.target.closest('button[data-route]');
+    if (b) syncModalRouteMode(b.dataset.route);
+  });
+}
 
 els.btnPickPath.addEventListener('click', async () => {
   const res = await window.launcher.pickAppPath({ kind: state.modal.kind });
@@ -2057,6 +2166,8 @@ els.btnModalSave.addEventListener('click', async () => {
     id: state.modal.editId || undefined,
     name,
     kind: state.modal.kind,
+    routeMode: state.modal.routeMode || 'auto',
+    blockQuic: els.fBlockQuic ? els.fBlockQuic.checked : true,
     path: appPath,
     bundlePath: state.modal.bundlePath,
     injectChromiumFlags: state.modal.kind === 'desktop' ? els.fChromium.checked : false,
@@ -2072,6 +2183,7 @@ els.btnModalSave.addEventListener('click', async () => {
   }
 
   state.apps = res.apps || [];
+  if (res.routeMetaByAppId) state.routeMetaByAppId = res.routeMetaByAppId;
   state.activeAppId = res.app ? res.app.id : res.activeAppId;
   if (res.app) delete state.cardStateByAppId[res.app.id];
   await window.launcher.selectApp({ appId: state.activeAppId });
@@ -2089,6 +2201,7 @@ els.btnModalDelete.addEventListener('click', async () => {
     delete state.cardStateByAppId[deletedId];
     delete state.ownCliByAppId[deletedId];
     state.apps = res.apps || [];
+    if (res.routeMetaByAppId) state.routeMetaByAppId = res.routeMetaByAppId;
     state.activeAppId = res.activeAppId || null;
     applyStatus(res.status, false);
     closeAppModal();
@@ -2140,11 +2253,25 @@ function openMihomoModal(initialErr = '') {
   els.mPort.value = mc.port || 7890;
   els.mCtrlPort.value = mc.ctrlPort || 19090;
   els.mSecret.value = mc.secret || '';
+  if (els.mPerfOptimize) els.mPerfOptimize.checked = mc.perfOptimize !== false;
+  if (els.mAnytlsPool) els.mAnytlsPool.checked = mc.anytlsPool !== false;
+  if (els.mAutoFailover) els.mAutoFailover.checked = mc.autoFailover !== false;
+  if (els.mHy2Up) els.mHy2Up.value = mc.hy2UpMbps ? String(mc.hy2UpMbps) : '';
+  if (els.mHy2Down) els.mHy2Down.value = mc.hy2DownMbps ? String(mc.hy2DownMbps) : '';
+  if (els.mAuditHint) els.mAuditHint.textContent = '';
   els.mStopOnQuit.checked = Boolean(mc.stopOnQuit);
   updateOverridePreview();
 
   els.mihomoModal.hidden = false;
   els.mSubUrl.focus();
+
+  if (window.launcher.mihomoAudit && els.mAuditHint) {
+    window.launcher.mihomoAudit().then(audit => {
+      if (!state.mihomoModal.open || !audit || !audit.ok) return;
+      const msgs = (audit.findings || []).map(f => `[${f.level.toUpperCase()}] ${f.detail}`).join(' · ');
+      els.mAuditHint.textContent = msgs;
+    }).catch(() => {});
+  }
 }
 
 function closeMihomoModal() {
@@ -2298,6 +2425,11 @@ els.btnMihomoModalSave.addEventListener('click', async () => {
     port,
     ctrlPort,
     secret: els.mSecret.value.trim(),
+    perfOptimize: els.mPerfOptimize ? els.mPerfOptimize.checked : true,
+    anytlsPool: els.mAnytlsPool ? els.mAnytlsPool.checked : true,
+    autoFailover: els.mAutoFailover ? els.mAutoFailover.checked : true,
+    hy2UpMbps: els.mHy2Up && els.mHy2Up.value.trim() ? Number(els.mHy2Up.value.trim()) : null,
+    hy2DownMbps: els.mHy2Down && els.mHy2Down.value.trim() ? Number(els.mHy2Down.value.trim()) : null,
     stopOnQuit: els.mStopOnQuit.checked,
   });
   if (!res || !res.ok) {
@@ -2452,12 +2584,23 @@ function openPbModal() {
     els.pbModalErr.hidden = true;
     els.pbModalErr.textContent = '';
   }
-  syncPbModalMode(pc.mode || 'gui');
+  syncPbModalMode(pc.mode || 'cli');
   els.pbGuiPath.value = pc.guiPath || '';
   els.pbCliPath.value = pc.cliPath || '';
   els.pbCliArgs.value = pc.cliArgs !== undefined ? pc.cliArgs : '--profile Default';
   els.pbTestUrl.value = pc.testUrl || 'https://www.google.com/generate_204';
   els.pbStopOnQuit.checked = Boolean(pc.stopOnQuit);
+  if (els.pbManagedProfile) els.pbManagedProfile.checked = pc.managedProfile !== false;
+  if (els.pbReclaimSysProxy) els.pbReclaimSysProxy.checked = pc.reclaimSysProxy !== false;
+  if (els.pbFastDnsOff) els.pbFastDnsOff.checked = pc.fastDnsOff !== false;
+  if (els.pbManagedHint) {
+    const us = state.unwrapStatus;
+    const traps = us && Array.isArray(us.trapPorts) && us.trapPorts.length ? us.trapPorts.map(p => `:${p}`).join(', ') : 'none';
+    const rulesN = ps.runtimeProfileSummary ? ps.runtimeProfileSummary.ruleCount : 0;
+    els.pbManagedHint.textContent = us && us.running
+      ? `Unwrap :${us.port} -> :${us.upstreamPort} · SysProxy traps: ${traps} · Managed rules: ${rulesN}`
+      : 'Unwrap bridge initializing…';
+  }
 
   refreshPbModalHints();
   els.pbModal.hidden = false;
@@ -2520,6 +2663,9 @@ if (els.btnPbModalSave) {
       cliPath: els.pbCliPath.value.trim(),
       cliArgs,
       testUrl,
+      managedProfile: els.pbManagedProfile ? els.pbManagedProfile.checked : true,
+      reclaimSysProxy: els.pbReclaimSysProxy ? els.pbReclaimSysProxy.checked : true,
+      fastDnsOff: els.pbFastDnsOff ? els.pbFastDnsOff.checked : true,
       stopOnQuit: els.pbStopOnQuit.checked,
     });
     if (!res || !res.ok) {
@@ -2530,8 +2676,10 @@ if (els.btnPbModalSave) {
     state.pbConfig = res.proxybridge || state.pbConfig;
     state.pbLastTestOk = null;
     if (res.status) state.pbStatus = res.status;
+    if (res.unwrapStatus) state.unwrapStatus = res.unwrapStatus;
     closePbModal();
     renderProxyBridge();
+    if (state.uiPanels.tunnel) renderTunnel();
   });
 }
 if (els.btnPbModalClose) els.btnPbModalClose.addEventListener('click', closePbModal);
@@ -2564,10 +2712,28 @@ async function handlePbToggle() {
   try {
     const res = await window.launcher.pbStart();
     if (res && res.status) state.pbStatus = res.status;
+    if (res && res.unwrapStatus) state.unwrapStatus = res.unwrapStatus;
     if (res && res.ok) state.pbLastTestOk = null;
   } finally {
     state.pbBusy = null;
     renderProxyBridge();
+    if (state.uiPanels.tunnel) renderTunnel();
+  }
+}
+
+async function handlePbRestart() {
+  if (state.pbBusy) return;
+  state.pbBusy = 'starting';
+  renderProxyBridge();
+  try {
+    const res = await window.launcher.pbRestart();
+    if (res && res.status) state.pbStatus = res.status;
+    if (res && res.unwrapStatus) state.unwrapStatus = res.unwrapStatus;
+    if (res && res.ok) state.pbLastTestOk = null;
+  } finally {
+    state.pbBusy = null;
+    renderProxyBridge();
+    if (state.uiPanels.tunnel) renderTunnel();
   }
 }
 
@@ -2592,6 +2758,7 @@ async function handlePbOpenUi() {
 }
 
 if (els.btnPbToggle) els.btnPbToggle.addEventListener('click', handlePbToggle);
+if (els.btnPbRestart) els.btnPbRestart.addEventListener('click', handlePbRestart);
 if (els.btnPbTest) els.btnPbTest.addEventListener('click', handlePbTest);
 if (els.btnPbOpenUi) els.btnPbOpenUi.addEventListener('click', handlePbOpenUi);
 if (els.btnPbConfig) els.btnPbConfig.addEventListener('click', openPbModal);
@@ -3144,6 +3311,22 @@ els.btnToggleIp.addEventListener('click', () => {
 });
 els.btnDiagnose.addEventListener('click', doDiagnose);
 
+if (els.btnBenchmark) {
+  els.btnBenchmark.addEventListener('click', async () => {
+    if (state.benchmarking) return;
+    state.benchmarking = true;
+    els.btnBenchmark.disabled = true;
+    els.btnBenchmark.textContent = t('bench.running');
+    try {
+      await window.launcher.chainBenchmark();
+    } finally {
+      state.benchmarking = false;
+      els.btnBenchmark.disabled = false;
+      els.btnBenchmark.textContent = t('bench.btn');
+    }
+  });
+}
+
 els.btnProxyManual.addEventListener('click', () => {
   els.proxyForm.hidden = !els.proxyForm.hidden;
   if (!els.proxyForm.hidden) els.proxyInput.focus();
@@ -3193,6 +3376,11 @@ document.querySelectorAll('.winctl button').forEach(b =>
   if (info.config && info.config.uiPanels) {
     state.uiPanels = { ...state.uiPanels, ...info.config.uiPanels };
   }
+  if (info.apps === undefined && info.config && info.config.apps) {
+    state.apps = info.config.apps;
+  }
+  state.routeMetaByAppId = info.routeMetaByAppId || {};
+  state.unwrapStatus = info.unwrapStatus || null;
   state.mihomoStatus = info.mihomoStatus || null;
   state.pbStatus = info.proxybridgeStatus || null;
   state.mbStatus = info.mobilebridgeStatus && !info.mobilebridgeStatus.skipped ? info.mobilebridgeStatus : null;
