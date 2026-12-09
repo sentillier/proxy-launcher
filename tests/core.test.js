@@ -1245,7 +1245,7 @@ test('mihomo.js v2 perf optimization: AnyTLS pool, Hy2 bandwidth, ⚡Auto-Best, 
   });
 
   assert.match(out, /^tcp-concurrent: true$/m);
-  assert.match(out, /^find-process-mode: off$/m);
+  assert.match(out, /^find-process-mode: 'off'$/m);
   assert.match(out, /^keep-alive-interval: 15$/m);
   assert.match(out, /^keep-alive-idle: 600$/m);
   assert.match(out, /^unified-delay: false$/m);
@@ -1366,6 +1366,27 @@ test('unwrap-bridge: unwraps trapped system-proxy CONNECT and passes through nor
     await bridge.stop();
     await new Promise(r => mockMihomo.close(r));
   }
+});
+
+test('mihomo.js auto-failover injection mirrors source list indentation (regression)', () => {
+  const indented = [
+    'proxies:',
+    "    - { name: 'A', type: anytls, server: 1.2.3.4, port: 443 }",
+    "    - { name: 'B', type: anytls, server: 1.2.3.5, port: 443 }",
+    'proxy-groups:',
+    "    - {name: Proxies, type: select, proxies: [A, B]}",
+    'rules:',
+    '  - MATCH,Proxies',
+  ].join('\n');
+  const out = mihomo.buildRuntimeYaml(indented, { port: 7890, ctrlPort: 19090, secret: 's', forceSniffer: true });
+  const groupLines = out.split('\n').filter(l => l.includes('proxy-groups') || l.includes('⚡Auto-Best') || l.includes('name: Proxies'));
+  // Every sibling sequence item must share one indentation width.
+  const indents = new Set(out.split('\n')
+    .filter(l => /^\s+- \{/.test(l) && (l.includes('⚡Auto-Best') || l.includes('name: Proxies')))
+    .map(l => l.match(/^(\s*)/)[1].length));
+  assert.deepEqual([...indents], [4], `expected uniform 4-space indent, got ${JSON.stringify(groupLines)}`);
+  assert.match(out, /^ {4}- \{ name: '⚡Auto-Best'/m);
+  assert.match(out, /proxies: \['⚡Auto-Best', A, B\]/);
 });
 
 test('app-resolve fingerprint discovery, smart routeMode, launch Chromium override & ProxyBridge stdin profile', async () => {

@@ -433,6 +433,17 @@ function injectAutoFailoverGroup(yamlText, proxyNames, { groupName = DEFAULT_FAI
   const range = findTopLevelRange(lines, 'proxy-groups');
   if (!range) return yamlText;
 
+  // The source list indentation is authoritative: YAML rejects mismatched
+  // indentation between sibling sequence items, so mirror whatever the file uses.
+  let itemIndent = '  ';
+  for (let i = range.start + 1; i < range.end; i += 1) {
+    const m = lines[i].match(/^(\s*)-\s+\S/);
+    if (m) {
+      itemIndent = m[1];
+      break;
+    }
+  }
+
   const quotedGroup = quoteYamlSingle(groupName);
   const alreadyHasGroup = lines.slice(range.start + 1, range.end).some(l => l.includes(groupName));
 
@@ -471,15 +482,20 @@ function injectAutoFailoverGroup(yamlText, proxyNames, { groupName = DEFAULT_FAI
         if (sub.includes(groupName)) alreadyHas = true;
       }
       if (gType === 'select' && proxiesLineIdx >= 0 && !alreadyHas) {
-        const itemIndent = `${blockStart[1]}      `;
-        lines.splice(proxiesLineIdx + 1, 0, `${itemIndent}- ${quotedGroup}`);
+        let blockItemIndent = `${blockStart[1]}  `;
+        for (let j = proxiesLineIdx + 1; j < range.end; j += 1) {
+          const m = lines[j].match(/^(\s*)-\s+\S/);
+          if (m) { blockItemIndent = m[1]; break; }
+          if (lines[j].length > 0 && !/^\s/.test(lines[j])) break;
+        }
+        lines.splice(proxiesLineIdx + 1, 0, `${blockItemIndent}- ${quotedGroup}`);
         range.end += 1;
       }
     }
   }
 
   if (!alreadyHasGroup) {
-    const autoGroupLine = `  - { name: ${quotedGroup}, type: url-test, url: 'https://www.gstatic.com/generate_204', interval: 120, tolerance: 50, lazy: false, proxies: [${proxyNames.map(quoteYamlSingle).join(', ')}] }`;
+    const autoGroupLine = `${itemIndent}- { name: ${quotedGroup}, type: url-test, url: 'https://www.gstatic.com/generate_204', interval: 120, tolerance: 50, lazy: false, proxies: [${proxyNames.map(quoteYamlSingle).join(', ')}] }`;
     lines.splice(range.start + 1, 0, autoGroupLine);
   }
   return lines.join('\n');
@@ -665,7 +681,7 @@ function buildRuntimeYaml(rawYaml, {
   if (perfOptimize) {
     headerLines.push(
       'tcp-concurrent: true',
-      'find-process-mode: off',
+      "find-process-mode: 'off'",
       'keep-alive-interval: 15',
       'keep-alive-idle: 600',
     );
