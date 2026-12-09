@@ -239,6 +239,7 @@ function ensureSnifferOverride(yamlText, { createIfMissing = true } = {}) {
     const block = [
       'sniffer:',
       '  enable: true',
+      '  parse-pure-ip: true',
       '  override-destination: true',
       '  sniff:',
       '    HTTP: { ports: [80, 8080-8880], override-destination: true }',
@@ -248,6 +249,7 @@ function ensureSnifferOverride(yamlText, { createIfMissing = true } = {}) {
   }
 
   let hasOverride = false;
+  let hasParsePureIp = false;
   let childIndent = '  ';
   for (let i = range.start + 1; i < range.end; i += 1) {
     const line = lines[i];
@@ -255,14 +257,23 @@ function ensureSnifferOverride(yamlText, { createIfMissing = true } = {}) {
     const m = line.match(/^(\s+)([A-Za-z0-9_.-]+)\s*:/);
     if (m) {
       if (childIndent === '  ') childIndent = m[1];
-      if (m[2].toLowerCase() === 'override-destination' && m[1].length === childIndent.length) {
-        hasOverride = true;
-        lines[i] = `${m[1]}override-destination: true`;
+      if (m[1].length === childIndent.length) {
+        const key = m[2].toLowerCase();
+        if (key === 'override-destination') {
+          hasOverride = true;
+          lines[i] = `${m[1]}override-destination: true`;
+        } else if (key === 'parse-pure-ip') {
+          hasParsePureIp = true;
+          lines[i] = `${m[1]}parse-pure-ip: true`;
+        }
       }
     }
   }
-  if (!hasOverride) {
-    lines.splice(range.start + 1, 0, `${childIndent}override-destination: true`);
+  const toInsert = [];
+  if (!hasParsePureIp) toInsert.push(`${childIndent}parse-pure-ip: true`);
+  if (!hasOverride) toInsert.push(`${childIndent}override-destination: true`);
+  if (toInsert.length) {
+    lines.splice(range.start + 1, 0, ...toInsert);
   }
   return lines.join('\n');
 }

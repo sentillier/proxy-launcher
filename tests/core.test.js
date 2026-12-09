@@ -1420,6 +1420,8 @@ test('mihomo.js auto-failover injection mirrors source list indentation (regress
   assert.deepEqual([...indents], [4], `expected uniform 4-space indent, got ${JSON.stringify(groupLines)}`);
   assert.match(out, /^ {4}- \{ name: '⚡Auto-Best'/m);
   assert.match(out, /proxies: \['⚡Auto-Best', A, B\]/);
+  assert.match(out, /parse-pure-ip:\s*true/);
+  assert.match(out, /override-destination:\s*true/);
 });
 
 test('app-resolve fingerprint discovery, smart routeMode, launch Chromium override & ProxyBridge stdin profile', async () => {
@@ -1504,12 +1506,28 @@ test('app-resolve fingerprint discovery, smart routeMode, launch Chromium overri
     assert.equal(builtPb.profile.trafficLoggingEnabled, false);
     assert.equal(builtPb.profile.proxyConfigs[0].type, 'http');
     assert.equal(builtPb.profile.proxyConfigs[0].port, 17890);
-    assert.equal(builtPb.profile.proxyRules.length, 3);
-    assert.equal(builtPb.profile.proxyRules[0].protocol, 'UDP');
-    assert.equal(builtPb.profile.proxyRules[0].action, 'BLOCK');
-    assert.equal(builtPb.profile.proxyRules[1].targetPorts, '7897');
-    assert.equal(builtPb.profile.proxyRules[1].includeLocalhost, true);
-    assert.equal(builtPb.profile.proxyRules[2].protocol, 'TCP');
+    // On macOS, UDP rules match on process alone (ignoring targetPorts) and would
+    // block UDP:53 DNS; only TCP Reclaim + TCP Proxy rules should be emitted.
+    assert.equal(builtPb.profile.proxyRules.length, 2);
+    assert.equal(builtPb.routedApps[0].blockQuicApplied, false);
+    assert.equal(builtPb.profile.proxyRules[0].targetPorts, '7897');
+    assert.equal(builtPb.profile.proxyRules[0].includeLocalhost, true);
+    assert.equal(builtPb.profile.proxyRules[0].protocol, 'TCP');
+    assert.equal(builtPb.profile.proxyRules[1].protocol, 'TCP');
+
+    // On Windows (WinDivert), UDP port-443 QUIC blocking is safe and still emitted.
+    const builtPbWin = proxybridge.buildRuntimePbProfile({
+      apps: [{ ...geminiProfile, path: 'C:\\Apps\\Gemini.exe', bundlePath: null }],
+      proxyHost: '127.0.0.1',
+      proxyPort: 17890,
+      trapPorts: [7897],
+      dnsEnabled: false,
+      platform: 'win32',
+    });
+    assert.equal(builtPbWin.profile.proxyRules.length, 3);
+    assert.equal(builtPbWin.routedApps[0].blockQuicApplied, true);
+    assert.equal(builtPbWin.profile.proxyRules[0].protocol, 'UDP');
+    assert.equal(builtPbWin.profile.proxyRules[0].action, 'BLOCK');
 
     // Verify pbMgr.start passes `--profile -` and writes JSON to stdin
     const fakeCliPath = path.join(tmpDir, 'proxybridge');
@@ -1541,7 +1559,7 @@ test('app-resolve fingerprint discovery, smart routeMode, launch Chromium overri
     assert.equal(startRes.ok, true);
     assert.equal(startRes.managedProfile, true);
     assert.deepEqual(spawnedArgs, ['--profile', '-']);
-    assert.equal(JSON.parse(stdinPayload).proxyRules.length, 3);
+    assert.equal(JSON.parse(stdinPayload).proxyRules.length, 2);
     assert.equal(fs.existsSync(mgr.runtimeProfilePath), true);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });

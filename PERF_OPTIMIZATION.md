@@ -274,10 +274,11 @@ sniffer:
 
 Mihomo 热重载后控制器实证：`⚡Auto-Best` 为 `URLTest` 组（5 节点，已自动选中当前最快节点并入 `Proxies` 首位），`tcp-concurrent: true`、`find-process-mode: off`、`unified-delay: false`、`keep-alive-interval: 15`、`keep-alive-idle: 600` 全部生效；用户手动选择的 `Proxies → US 03` 被完整保留（**非破坏性**）。
 
-### 7.5 实施过程中发现并修复的两个真实缺陷
+### 7.5 实施与实机巡检过程中发现并修复的真实缺陷
 
-1. **YAML 列表缩进不一致**（`8cd7944`）：注入 `⚡Auto-Best` 时硬编码 2 空格，而用户源文件 `proxy-groups` 使用 8 空格缩进，导致 Mihomo 报 `did not find expected '-' indicator` 并重启失败。修复为**动态探测源列表缩进**，并把 `find-process-mode: off` 加引号（否则被 YAML 解析为布尔 `False`）。已补回归测试。
+1. **YAML 列表缩进不一致**（`8cd7944`）：注入 `⚡Auto-Best` 时硬编码 2 空格，而用户源文件 `proxy-groups` 使用 4/8 空格缩进，导致 Mihomo 报 `did not find expected '-' indicator` 并重启失败。修复为**动态探测源列表缩进**，并把 `find-process-mode: off` 加引号（否则被 YAML 解析为布尔 `False`）。已补回归测试。
 2. **Helper 裸二进制被误纳入进程指纹**（`65de7c0`）：`Gemini.app/Contents/Helpers` 下存在 `agy` 与多个 `*_mcp_server` 裸可执行文件，若纳入 `processNames`，会把用户明确要求走 `direct-mihomo` 的 `agy` CLI 反手劫持进 ProxyBridge。修复为**只采集 Helper `.app` 子包，忽略裸二进制**。已补回归测试。
+3. **macOS ProxyBridge `UDP 443 BLOCK` 误杀 UDP:53 DNS**（实机巡检捕获）：上游 macOS `AppProxyProvider.swift` 在 `handleUDPFlow` 中以 `checkIpPort: false`（`udp matches on process alone`）匹配 UDP 规则，导致针对 `Gemini` 的 `UDP:443 BLOCK` 实际上拦截了该进程的全部 UDP（包含 UDP:53 DNS），造成 `Gemini.app` 内置 `libcurl`（`oauth_credential.cc`）每 30 秒报 `curl code 6`（`CURLE_COULDNT_RESOLVE_HOST`）而无法刷新 OAuth Token。修复为：macOS 托管 profile 不再生成 `UDP BLOCK` 规则，且托管代理规则统一使用 `TCP`（Windows WinDivert 仍保留端口级 `UDP:443 BLOCK`）；同时在 Mihomo `sniffer` 中强制补齐 `parse-pure-ip: true`，确保本地 DNS 若返回污染 IP 时仍能通过 TLS SNI 恢复真实域名走 Mihomo 远端解析。已补回归测试。
 
 ### 7.6 使用方式
 

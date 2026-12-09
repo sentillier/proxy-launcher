@@ -656,15 +656,22 @@ function buildRuntimePbProfile({
     if (!processNames) continue;
 
     const blockQuic = app.blockQuic !== false;
+    // On macOS, ProxyBridge's NEAppProxyUDPFlow evaluates UDP rules with
+    // checkIpPort=false ("udp matches on process alone"), so a UDP port-443
+    // BLOCK rule blocks ALL UDP for that process — including UDP:53 DNS
+    // (breaking embedded libcurl/c-ares clients such as Gemini OAuth).
+    // Only emit the port-443 UDP QUIC block rule on platforms that filter UDP by port.
+    const emitUdpQuicBlock = blockQuic && platform !== 'darwin';
     routedApps.push({
       id: app.id,
       name: app.name,
       routeMode: effectiveRoute,
       blockQuic,
+      blockQuicApplied: emitUdpQuicBlock,
       processNames: procList,
     });
 
-    if (blockQuic) {
+    if (emitUdpQuicBlock) {
       proxyRules.push({
         localId: `pl-rule-${ruleSeq++}`,
         name: `${app.name} - Block QUIC`,
@@ -698,7 +705,9 @@ function buildRuntimePbProfile({
       processNames,
       targetHosts: '*',
       targetPorts: '*',
-      protocol: blockQuic ? 'TCP' : 'BOTH',
+      // Managed upstream is HTTP (TCP-only); keeping TCP avoids ProxyBridge
+      // udp-http warnings and lets UDP:53 DNS pass through untouched on macOS.
+      protocol: 'TCP',
       action: 'DEFAULT',
       enabled: true,
       includeLocalhost: false,
