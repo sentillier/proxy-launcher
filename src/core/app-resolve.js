@@ -45,7 +45,7 @@ function readMacInfoPlist(appDir) {
       return m ? m[1].trim() : undefined;
     };
     const out = {};
-    for (const k of ['CFBundleExecutable', 'CFBundleDisplayName', 'CFBundleName']) {
+    for (const k of ['CFBundleExecutable', 'CFBundleDisplayName', 'CFBundleName', 'CFBundleIdentifier']) {
       const val = pick(k);
       if (val) out[k] = val;
     }
@@ -218,6 +218,8 @@ const TEMPLATES = {
     defaults: {
       name: 'Antigravity',
       kind: 'desktop',
+      routeMode: 'direct-mihomo',
+      blockQuic: true,
       injectChromiumFlags: true,
       extraArgs: ['--remote-debugging-port=0'],
       extraEnv: {},
@@ -258,6 +260,8 @@ const TEMPLATES = {
     defaults: {
       name: 'T3 Code',
       kind: 'desktop',
+      routeMode: 'direct-mihomo',
+      blockQuic: true,
       injectChromiumFlags: true,
       extraArgs: [],
       extraEnv: {},
@@ -298,6 +302,8 @@ const TEMPLATES = {
     defaults: {
       name: 'Gemini',
       kind: 'desktop',
+      routeMode: 'proxybridge',
+      blockQuic: true,
       injectChromiumFlags: false,
       extraArgs: [],
       extraEnv: {},
@@ -337,6 +343,8 @@ const TEMPLATES = {
     defaults: {
       name: 'Codex CLI',
       kind: 'cli',
+      routeMode: 'direct-mihomo',
+      blockQuic: true,
       injectChromiumFlags: false,
       extraArgs: [],
       extraEnv: {},
@@ -360,6 +368,8 @@ const TEMPLATES = {
     defaults: {
       name: 'agy CLI',
       kind: 'cli',
+      routeMode: 'direct-mihomo',
+      blockQuic: true,
       injectChromiumFlags: false,
       extraArgs: [],
       extraEnv: {},
@@ -387,6 +397,8 @@ const TEMPLATES = {
     defaults: {
       name: '',
       kind: 'desktop',
+      routeMode: 'auto',
+      blockQuic: true,
       injectChromiumFlags: true,
       extraArgs: [],
       extraEnv: {},
@@ -399,6 +411,78 @@ const TEMPLATES = {
 
 const TEMPLATE_META = Object.values(TEMPLATES).map(({ id, labelKey }) => ({ id, labelKey }));
 
+function inferBundlePath(appProfile, platform = process.platform) {
+  if (!appProfile) return null;
+  if (appProfile.bundlePath && existsDir(appProfile.bundlePath)) return appProfile.bundlePath;
+  if (platform === 'darwin' && typeof appProfile.path === 'string') {
+    const m = appProfile.path.match(/^(.+\.app)\/Contents\/MacOS\/.+$/i);
+    if (m && existsDir(m[1])) return m[1];
+  }
+  return null;
+}
+
+function extractAppProcessNames(appProfile, platform = process.platform) {
+  if (!appProfile) return [];
+  const names = new Set();
+  const add = val => {
+    const s = typeof val === 'string' ? val.trim() : '';
+    if (s) names.add(s);
+  };
+
+  if (appProfile.path) {
+    add(path.basename(appProfile.path));
+  }
+
+  if (platform === 'darwin') {
+    const bundlePath = inferBundlePath(appProfile, platform);
+    if (bundlePath) {
+      const mainPlist = readMacInfoPlist(bundlePath);
+      if (mainPlist) {
+        add(mainPlist.CFBundleIdentifier);
+        add(mainPlist.CFBundleExecutable);
+      }
+      const subDirs = [
+        path.join(bundlePath, 'Contents', 'Helpers'),
+        path.join(bundlePath, 'Contents', 'Frameworks'),
+      ];
+      for (const dir of subDirs) {
+        if (!existsDir(dir)) continue;
+        let entries = [];
+        try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+        for (const ent of entries) {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory() && ent.name.endsWith('.app')) {
+            if (dir.endsWith('Frameworks') && !/helper/i.test(ent.name)) continue;
+            const subPlist = readMacInfoPlist(full);
+            if (subPlist) {
+              add(subPlist.CFBundleIdentifier);
+              add(subPlist.CFBundleExecutable);
+            } else {
+              add(path.basename(ent.name, '.app'));
+            }
+          } else if (ent.isFile() && dir.endsWith('Helpers') && !/crashpad/i.test(ent.name)) {
+            add(ent.name);
+          }
+        }
+      }
+    }
+  }
+
+  return Array.from(names);
+}
+
+function resolveEffectiveRouteMode(appProfile, platform = process.platform) {
+  if (!appProfile) return 'proxybridge';
+  if (appProfile.routeMode === 'direct-mihomo' || appProfile.routeMode === 'proxybridge' || appProfile.routeMode === 'hybrid') {
+    return appProfile.routeMode;
+  }
+  if (appProfile.kind === 'cli') return 'direct-mihomo';
+  const bundlePath = inferBundlePath(appProfile, platform);
+  if (bundlePath && isChromiumMacBundle(bundlePath)) return 'direct-mihomo';
+  if (platform === 'darwin' && bundlePath) return 'proxybridge';
+  return appProfile.injectChromiumFlags ? 'direct-mihomo' : 'proxybridge';
+}
+
 function detectTemplate(templateId, platform = process.platform) {
   const tpl = TEMPLATES[templateId] || TEMPLATES.custom;
   const detected = tpl.probe(platform);
@@ -406,6 +490,8 @@ function detectTemplate(templateId, platform = process.platform) {
     templateId: tpl.id,
     name: detected?.suggestedName || tpl.defaults.name,
     kind: tpl.defaults.kind,
+    routeMode: tpl.defaults.routeMode || 'auto',
+    blockQuic: tpl.defaults.blockQuic !== false,
     path: detected?.path || '',
     bundlePath: detected?.bundlePath || null,
     found: Boolean(detected?.ok),
@@ -420,6 +506,10 @@ module.exports = {
   existsFile,
   existsDir,
   readMacInfoPlist,
+  isChromiumMacBundle,
+  inferBundlePath,
+  extractAppProcessNames,
+  resolveEffectiveRouteMode,
   resolveSelectedPath,
   parseArgsString,
   formatArgsString,

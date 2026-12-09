@@ -15,6 +15,7 @@ const mihomo = require('../src/core/mihomo');
 const proxybridge = require('../src/core/proxybridge');
 const mobilebridge = require('../src/core/mobilebridge');
 const tailscale = require('../src/core/tailscale');
+const unwrap = require('../src/core/unwrap-bridge');
 
 test('Config CRUD, launched tracking, and JSON import/export', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-cfg-'));
@@ -1259,4 +1260,316 @@ test('mihomo.js v2 perf optimization: AnyTLS pool, Hy2 bandwidth, ⚡Auto-Best, 
   assert.match(out, /'RULE-SET,geoip-cn,DIRECT,no-resolve'/);
   assert.match(out, /'GEOIP,CN,DIRECT,no-resolve'/);
   assert.match(out, /'IP-CIDR,10\.0\.0\.0\/8,DIRECT,no-resolve'\n/);
+});
+
+test('unwrap-bridge: unwraps trapped system-proxy CONNECT and passes through normal traffic', async () => {
+  const receivedTargets = [];
+  const mockMihomo = net.createServer(sock => {
+    let buf = Buffer.alloc(0);
+    let tunneled = false;
+    sock.on('data', chunk => {
+      if (tunneled) {
+        sock.write(chunk);
+        return;
+      }
+      buf = Buffer.concat([buf, chunk]);
+      if (buf.length >= 1 && buf[0] === 0x05) {
+        tunneled = true;
+        receivedTargets.push('SOCKS5_RAW');
+        sock.write(Buffer.from([0x05, 0x00]));
+        return;
+      }
+      const idx = buf.indexOf('\r\n\r\n');
+      if (idx === -1) return;
+      const head = buf.subarray(0, idx).toString('latin1');
+      const line = (head.split(/\r?\n/)[0] || '').trim();
+      receivedTargets.push(line);
+      tunneled = true;
+      sock.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+      const rest = buf.subarray(idx + 4);
+      if (rest.length) sock.write(rest);
+    });
+  });
+  await new Promise(r => mockMihomo.listen(0, '127.0.0.1', r));
+  const mihomoPort = mockMihomo.address().port;
+
+  const bridge = unwrap.createUnwrapBridge();
+  const started = await bridge.start({
+    port: 0,
+    upstreamHost: '127.0.0.1',
+    upstreamPort: mihomoPort,
+    trapPorts: [7897],
+  });
+  assert.equal(started.ok, true);
+  const bridgePort = started.port;
+
+  try {
+    // Case A: Trapped Clash Verge CONNECT 127.0.0.1:7897 wrapping inner CONNECT gemini.google.com:443
+    await new Promise((resolve, reject) => {
+      const c = net.connect({ host: '127.0.0.1', port: bridgePort });
+      let step = 0;
+      let acc = '';
+      c.on('error', reject);
+      c.on('connect', () => {
+        c.write('CONNECT 127.0.0.1:7897 HTTP/1.1\r\nHost: 127.0.0.1:7897\r\n\r\n');
+      });
+      c.on('data', chunk => {
+        acc += chunk.toString('latin1');
+        if (step === 0 && acc.includes('\r\n\r\n')) {
+          assert.match(acc, /^HTTP\/1\.1 200 Connection Established/);
+          step = 1;
+          acc = '';
+          c.write('CONNECT gemini.google.com:443 HTTP/1.1\r\nHost: gemini.google.com:443\r\n\r\n');
+        } else if (step === 1 && acc.includes('\r\n\r\n')) {
+          assert.match(acc, /^HTTP\/1\.1 200 Connection Established/);
+          step = 2;
+          acc = '';
+          c.write('PING_PAYLOAD');
+        } else if (step === 2 && acc.includes('PING_PAYLOAD')) {
+          c.destroy();
+          resolve();
+        }
+      });
+    });
+
+    // Case B: Non-trapped external CONNECT passes straight through
+    await new Promise((resolve, reject) => {
+      const c = net.connect({ host: '127.0.0.1', port: bridgePort });
+      let step = 0;
+      let acc = '';
+      c.on('error', reject);
+      c.on('connect', () => {
+        c.write('CONNECT api.openai.com:443 HTTP/1.1\r\nHost: api.openai.com:443\r\n\r\n');
+      });
+      c.on('data', chunk => {
+        acc += chunk.toString('latin1');
+        if (step === 0 && acc.includes('\r\n\r\n')) {
+          step = 1;
+          acc = '';
+          c.write('HELLO_PASS');
+        } else if (step === 1 && acc.includes('HELLO_PASS')) {
+          c.destroy();
+          resolve();
+        }
+      });
+    });
+
+    assert.deepEqual(receivedTargets, [
+      'CONNECT gemini.google.com:443 HTTP/1.1',
+      'CONNECT api.openai.com:443 HTTP/1.1',
+    ]);
+    const st = bridge.getStatus();
+    assert.equal(st.stats.unwrappedConnections, 1);
+    assert.equal(st.stats.passthroughConnections, 1);
+    assert.equal(st.stats.lastUnwrappedTarget, '127.0.0.1:7897');
+  } finally {
+    await bridge.stop();
+    await new Promise(r => mockMihomo.close(r));
+  }
+});
+
+test('app-resolve fingerprint discovery, smart routeMode, launch Chromium override & ProxyBridge stdin profile', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-fp-'));
+  try {
+    // 1. Native app with Helper bundle (e.g. Gemini + GeminiAppLauncher)
+    const gemApp = path.join(tmpDir, 'Gemini.app');
+    fs.mkdirSync(path.join(gemApp, 'Contents', 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(gemApp, 'Contents', 'MacOS', 'Gemini'), '#!/bin/sh\n');
+    fs.writeFileSync(path.join(gemApp, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.google.GeminiMacOS</string>
+  <key>CFBundleExecutable</key><string>Gemini</string>
+</dict></plist>`);
+    const helperApp = path.join(gemApp, 'Contents', 'Helpers', 'GeminiAppLauncher.app');
+    fs.mkdirSync(path.join(helperApp, 'Contents', 'MacOS'), { recursive: true });
+    fs.writeFileSync(path.join(helperApp, 'Contents', 'MacOS', 'GeminiAppLauncher'), '#!/bin/sh\n');
+    fs.writeFileSync(path.join(helperApp, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.google.GeminiLauncher</string>
+  <key>CFBundleExecutable</key><string>GeminiAppLauncher</string>
+</dict></plist>`);
+
+    // 2. Electron app with stale injectChromiumFlags=false should auto-override in direct-mihomo mode
+    const agyApp = path.join(tmpDir, 'Antigravity.app');
+    fs.mkdirSync(path.join(agyApp, 'Contents', 'MacOS'), { recursive: true });
+    fs.mkdirSync(path.join(agyApp, 'Contents', 'Frameworks', 'Electron Framework.framework'), { recursive: true });
+    fs.writeFileSync(path.join(agyApp, 'Contents', 'MacOS', 'Antigravity'), '#!/bin/sh\n');
+
+    const geminiProfile = {
+      id: 'app_gem',
+      name: 'Gemini',
+      kind: 'desktop',
+      path: path.join(gemApp, 'Contents', 'MacOS', 'Gemini'),
+      bundlePath: gemApp,
+      injectChromiumFlags: false,
+      routeMode: 'auto',
+      blockQuic: true,
+    };
+    const agyProfile = {
+      id: 'app_agy',
+      name: 'Antigravity',
+      kind: 'desktop',
+      path: path.join(agyApp, 'Contents', 'MacOS', 'Antigravity'),
+      bundlePath: agyApp,
+      injectChromiumFlags: false,
+      routeMode: 'auto',
+    };
+
+    assert.equal(appResolve.resolveEffectiveRouteMode(geminiProfile, 'darwin'), 'proxybridge');
+    assert.equal(appResolve.resolveEffectiveRouteMode(agyProfile, 'darwin'), 'direct-mihomo');
+    assert.equal(launch.shouldInjectChromiumFlags(agyProfile, 'darwin'), true);
+    assert.equal(launch.shouldInjectChromiumFlags(geminiProfile, 'darwin'), false);
+
+    const procs = appResolve.extractAppProcessNames(geminiProfile, 'darwin');
+    assert.ok(procs.includes('Gemini'));
+    assert.ok(procs.includes('com.google.GeminiMacOS'));
+    assert.ok(procs.includes('GeminiAppLauncher'));
+
+    const envWithNode = launch.buildEnv({ host: '127.0.0.1', port: 7890, kind: 'mixed' }, {}, { nodeEnvProxy: true });
+    assert.equal(envWithNode.NODE_USE_ENV_PROXY, '1');
+
+    const builtPb = proxybridge.buildRuntimePbProfile({
+      apps: [geminiProfile, agyProfile],
+      proxyHost: '127.0.0.1',
+      proxyPort: 17890,
+      trapPorts: [7897],
+      dnsEnabled: false,
+      platform: 'darwin',
+    });
+    assert.equal(builtPb.routedApps.length, 1);
+    assert.equal(builtPb.routedApps[0].id, 'app_gem');
+    assert.equal(builtPb.profile.dnsEnabled, false);
+    assert.equal(builtPb.profile.trafficLoggingEnabled, false);
+    assert.equal(builtPb.profile.proxyConfigs[0].type, 'http');
+    assert.equal(builtPb.profile.proxyConfigs[0].port, 17890);
+    assert.equal(builtPb.profile.proxyRules.length, 3);
+    assert.equal(builtPb.profile.proxyRules[0].protocol, 'UDP');
+    assert.equal(builtPb.profile.proxyRules[0].action, 'BLOCK');
+    assert.equal(builtPb.profile.proxyRules[1].targetPorts, '7897');
+    assert.equal(builtPb.profile.proxyRules[1].includeLocalhost, true);
+    assert.equal(builtPb.profile.proxyRules[2].protocol, 'TCP');
+
+    // Verify pbMgr.start passes `--profile -` and writes JSON to stdin
+    const fakeCliPath = path.join(tmpDir, 'proxybridge');
+    fs.writeFileSync(fakeCliPath, '#!/bin/sh\n');
+    let spawnedArgs = null;
+    let stdinPayload = '';
+    let running = false;
+    const mgr = proxybridge.createManager(tmpDir, {
+      platform: 'darwin',
+      listProcesses: async () => (running ? [{ pid: 8888, ppid: 1, comm: fakeCliPath, name: 'proxybridge' }] : []),
+      getProcessArgs: async () => (running ? new Map([[8888, `${fakeCliPath} --profile -`]]) : new Map()),
+      spawn: (_bin, args) => {
+        spawnedArgs = args;
+        running = true;
+        return {
+          pid: 8888,
+          on() {},
+          unref() {},
+          stdin: {
+            on() {},
+            end(data) { stdinPayload = String(data); },
+          },
+        };
+      },
+    });
+    const startRes = await mgr.start({ mode: 'cli', cliPath: fakeCliPath, managedProfile: true }, null, {
+      runtimeProfile: builtPb.profile,
+    });
+    assert.equal(startRes.ok, true);
+    assert.equal(startRes.managedProfile, true);
+    assert.deepEqual(spawnedArgs, ['--profile', '-']);
+    assert.equal(JSON.parse(stdinPayload).proxyRules.length, 3);
+    assert.equal(fs.existsSync(mgr.runtimeProfilePath), true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('proxy.detectConflictingSystemProxyPorts and benchmarkProxyChain cold vs warm speedup', async () => {
+  const conflicts = proxy.detectConflictingSystemProxyPorts({
+    excludePorts: [7890, 17890],
+    sysOverride: [
+      { host: '127.0.0.1', port: 7897, scheme: 'http' },
+      { host: '127.0.0.1', port: 7890, scheme: 'http' },
+      { host: '10.0.0.5', port: 8080, scheme: 'http' },
+    ],
+  });
+  assert.deepEqual(conflicts.ports, [7897]);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-bench-'));
+  const keyPath = path.join(tmpDir, 'key.pem');
+  const certPath = path.join(tmpDir, 'cert.pem');
+  execFileSync('openssl', [
+    'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
+    '-nodes', '-subj', '/CN=localhost', '-days', '1',
+    '-keyout', keyPath, '-out', certPath,
+  ], { stdio: 'ignore' });
+  const key = fs.readFileSync(keyPath);
+  const cert = fs.readFileSync(certPath);
+  const sockets = new Set();
+
+  const tlsServer = tls.createServer({ key, cert }, sock => {
+    sockets.add(sock);
+    sock.on('close', () => sockets.delete(sock));
+    sock.on('error', () => {});
+    sock.on('data', chunk => {
+      const s = chunk.toString('latin1');
+      if (s.includes('GET ')) {
+        sock.write('HTTP/1.1 204 No Content\r\nContent-Length: 0\r\n\r\n');
+      }
+    });
+  });
+  await new Promise(r => tlsServer.listen(0, '127.0.0.1', r));
+  const tlsPort = tlsServer.address().port;
+
+  const mockHttpProxy = net.createServer(client => {
+    sockets.add(client);
+    client.on('close', () => sockets.delete(client));
+    client.on('error', () => {});
+    let buf = Buffer.alloc(0);
+    const onData = chunk => {
+      buf = Buffer.concat([buf, chunk]);
+      const idx = buf.indexOf('\r\n\r\n');
+      if (idx === -1) return;
+      client.pause();
+      client.off('data', onData);
+      const extra = buf.subarray(idx + 4);
+      setTimeout(() => {
+        if (client.destroyed) return;
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        const up = net.connect({ host: '127.0.0.1', port: tlsPort }, () => {
+          if (extra.length) up.write(extra);
+          client.pipe(up);
+          up.pipe(client);
+        });
+        sockets.add(up);
+      }, 45);
+    };
+    client.on('data', onData);
+  });
+  await new Promise(r => mockHttpProxy.listen(0, '127.0.0.1', r));
+  const proxyPort = mockHttpProxy.address().port;
+
+  try {
+    const res = await proxy.benchmarkProxyChain(
+      { host: '127.0.0.1', port: proxyPort, kind: 'http' },
+      {
+        samples: 2,
+        target: { host: 'localhost', port: tlsPort, path: '/generate_204' },
+        tlsOptions: { ca: cert },
+      },
+    );
+    assert.equal(res.ok, true);
+    assert.equal(res.status, 204);
+    assert.ok(res.coldMs >= 35, `expected coldMs >= 35, got ${res.coldMs}`);
+    assert.ok(res.warmMs < res.coldMs, `expected warmMs (${res.warmMs}) < coldMs (${res.coldMs})`);
+  } finally {
+    for (const s of sockets) s.destroy();
+    await Promise.all([
+      new Promise(r => tlsServer.close(r)),
+      new Promise(r => mockHttpProxy.close(r)),
+    ]);
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

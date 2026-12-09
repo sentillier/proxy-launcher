@@ -600,7 +600,12 @@ function probeDirectUrl(urlStr = DEFAULT_TEST_URL, timeoutMs = 6000) {
   });
 }
 
-function buildCliSpawnArgs(cliBin, cliArgsStr) {
+function buildCliSpawnArgs(cliBin, cliArgsStr, { useStdinProfile = false } = {}) {
+  if (useStdinProfile) {
+    const args = ['--profile', '-'];
+    if (cliBin.needsCliFlag) args.unshift('--cli');
+    return { ok: true, args };
+  }
   const parsed = appResolve.parseArgsString(cliArgsStr || '');
   if (!parsed.length) return { ok: false, errKey: 'err.pbCliArgsEmpty', args: [] };
   const args = [...parsed];
@@ -610,8 +615,116 @@ function buildCliSpawnArgs(cliBin, cliArgsStr) {
   return { ok: true, args };
 }
 
+function buildRuntimePbProfile({
+  apps = [],
+  proxyHost = '127.0.0.1',
+  proxyPort = 17890,
+  trapPorts = [],
+  dnsEnabled = false,
+  platform = process.platform,
+} = {}) {
+  const safePort = Number(proxyPort) || 17890;
+  const cleanTraps = Array.from(new Set(
+    (Array.isArray(trapPorts) ? trapPorts : [])
+      .map(Number)
+      .filter(p => Number.isInteger(p) && p > 0 && p <= 65535 && p !== safePort),
+  ));
+
+  const proxyId = 'pl-managed-http';
+  const proxyConfigs = [
+    {
+      id: proxyId,
+      name: 'ProxyLauncher Managed HTTP',
+      type: 'http',
+      host: proxyHost,
+      port: safePort,
+      sendDomain: true,
+    },
+  ];
+
+  const proxyRules = [];
+  const routedApps = [];
+  let ruleSeq = 1;
+
+  for (const app of Array.isArray(apps) ? apps : []) {
+    if (!app) continue;
+    const effectiveRoute = appResolve.resolveEffectiveRouteMode(app, platform);
+    if (effectiveRoute !== 'proxybridge' && effectiveRoute !== 'hybrid') continue;
+
+    const procList = appResolve.extractAppProcessNames(app, platform);
+    const processNames = procList.join(';');
+    if (!processNames) continue;
+
+    const blockQuic = app.blockQuic !== false;
+    routedApps.push({
+      id: app.id,
+      name: app.name,
+      routeMode: effectiveRoute,
+      blockQuic,
+      processNames: procList,
+    });
+
+    if (blockQuic) {
+      proxyRules.push({
+        localId: `pl-rule-${ruleSeq++}`,
+        name: `${app.name} - Block QUIC`,
+        processNames,
+        targetHosts: '*',
+        targetPorts: '443',
+        protocol: 'UDP',
+        action: 'BLOCK',
+        enabled: true,
+        includeLocalhost: false,
+      });
+    }
+
+    if (cleanTraps.length > 0) {
+      proxyRules.push({
+        localId: `pl-rule-${ruleSeq++}`,
+        name: `${app.name} - Reclaim SysProxy`,
+        processNames,
+        targetHosts: '127.0.0.1;::1',
+        targetPorts: cleanTraps.join(','),
+        protocol: 'TCP',
+        action: 'DEFAULT',
+        enabled: true,
+        includeLocalhost: true,
+      });
+    }
+
+    proxyRules.push({
+      localId: `pl-rule-${ruleSeq++}`,
+      name: `${app.name} - Proxy`,
+      processNames,
+      targetHosts: '*',
+      targetPorts: '*',
+      protocol: blockQuic ? 'TCP' : 'BOTH',
+      action: 'DEFAULT',
+      enabled: true,
+      includeLocalhost: false,
+    });
+  }
+
+  return {
+    profile: {
+      name: 'ProxyLauncher-Managed',
+      defaultProxyId: proxyId,
+      dnsEnabled: Boolean(dnsEnabled),
+      trafficLoggingEnabled: false,
+      closeToMenuBar: false,
+      runAtStartup: false,
+      proxyConfigs,
+      proxyRules,
+    },
+    routedApps,
+    ruleCount: proxyRules.length,
+    trapPorts: cleanTraps,
+  };
+}
+
 function createManager(dataDir, deps = {}) {
   const platform = deps.platform || process.platform;
+  const spawnFn = deps.spawn || spawn;
   const listProcessesFn = deps.listProcesses || launch.listProcesses;
   const getProcessArgsFn = deps.getProcessArgs || launch.getProcessArgs;
   const checkExtFn = deps.checkSystemExtension || checkSystemExtension;
@@ -622,12 +735,30 @@ function createManager(dataDir, deps = {}) {
   const probeViaProxyFn = deps.probeViaProxy || probeViaProxyBridgeServer;
   const processStartEpochFn = deps.processStartEpoch || launch.processStartEpoch;
   const logPath = path.join(dataDir, 'proxybridge.log');
+  const runtimeProfilePath = path.join(dataDir, 'runtime.pbprofile');
 
   let cachedExt = null;
   let cachedExtAt = 0;
   let cachedVer = null;
   let cachedVerAt = 0;
   const CACHE_TTL_MS = 30000;
+
+  function readSavedRuntimeProfile() {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(runtimeProfilePath, 'utf8'));
+      if (parsed && Array.isArray(parsed.proxyConfigs) && Array.isArray(parsed.proxyRules)) {
+        return parsed;
+      }
+    } catch { /* missing or invalid */ }
+    return null;
+  }
+
+  function writeRuntimeProfile(profile) {
+    if (!profile) return null;
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(runtimeProfilePath, JSON.stringify(profile, null, 2), 'utf8');
+    return runtimeProfilePath;
+  }
 
   function readLogTail(maxLines = 8) {
     try {
@@ -709,6 +840,17 @@ function createManager(dataDir, deps = {}) {
     }
 
     const configMode = pbCfg.mode === 'cli' ? 'cli' : 'gui';
+    const managedProfileActive = Boolean(platform === 'darwin' && configMode === 'cli' && pbCfg.managedProfile !== false);
+    const savedRuntime = readSavedRuntimeProfile();
+    const runtimeProfileSummary = savedRuntime
+      ? {
+        ruleCount: savedRuntime.proxyRules.length,
+        dnsEnabled: Boolean(savedRuntime.dnsEnabled),
+        proxyPort: savedRuntime.proxyConfigs[0]?.port || null,
+        proxyType: savedRuntime.proxyConfigs[0]?.type || null,
+      }
+      : null;
+
     return {
       running: live.running,
       pid: live.pid,
@@ -717,6 +859,9 @@ function createManager(dataDir, deps = {}) {
       configMode,
       configMismatch: Boolean(live.running && live.mode && live.mode !== configMode),
       cliArgs: pbCfg.cliArgs || '',
+      managedProfile: managedProfileActive,
+      runtimeProfilePath,
+      runtimeProfileSummary,
       guiDetected: live.gui.found,
       guiPath: live.gui.path,
       guiBundlePath: live.gui.bundlePath,
@@ -728,7 +873,7 @@ function createManager(dataDir, deps = {}) {
     };
   }
 
-  async function start(pbCfg = {}, runtimeRecord = null) {
+  async function start(pbCfg = {}, runtimeRecord = null, { runtimeProfile = null } = {}) {
     const wantMode = pbCfg.mode === 'cli' ? 'cli' : 'gui';
     const live = await inspectLive(pbCfg, runtimeRecord);
 
@@ -756,10 +901,10 @@ function createManager(dataDir, deps = {}) {
       }
       try {
         if (platform === 'darwin' && live.gui.bundlePath) {
-          const child = spawn('open', ['-a', live.gui.bundlePath], { detached: true, stdio: 'ignore' });
+          const child = spawnFn('open', ['-a', live.gui.bundlePath], { detached: true, stdio: 'ignore' });
           child.unref();
         } else {
-          const child = spawn(live.gui.path, [], {
+          const child = spawnFn(live.gui.path, [], {
             cwd: path.dirname(live.gui.path),
             detached: true,
             stdio: 'ignore',
@@ -795,9 +940,17 @@ function createManager(dataDir, deps = {}) {
     if (!live.cli.found) {
       return { ok: false, errKey: 'err.pbCliMissing' };
     }
-    const built = buildCliSpawnArgs(live.cli, pbCfg.cliArgs);
+
+    const useStdinProfile = Boolean(platform === 'darwin' && pbCfg.managedProfile !== false && runtimeProfile);
+    const built = buildCliSpawnArgs(live.cli, pbCfg.cliArgs, { useStdinProfile });
     if (!built.ok) {
       return { ok: false, errKey: built.errKey };
+    }
+
+    let profileJson = '';
+    if (useStdinProfile) {
+      writeRuntimeProfile(runtimeProfile);
+      profileJson = JSON.stringify(runtimeProfile);
     }
 
     fs.mkdirSync(dataDir, { recursive: true });
@@ -810,10 +963,10 @@ function createManager(dataDir, deps = {}) {
 
     let child;
     try {
-      child = spawn(live.cli.path, built.args, {
+      child = spawnFn(live.cli.path, built.args, {
         cwd: dataDir,
         detached: true,
-        stdio: ['ignore', logFd, logFd],
+        stdio: [useStdinProfile ? 'pipe' : 'ignore', logFd, logFd],
         windowsHide: true,
       });
     } catch (err) {
@@ -826,6 +979,11 @@ function createManager(dataDir, deps = {}) {
     let exitInfo = null;
     child.on('error', err => { spawnError = err; });
     child.on('exit', (code, signal) => { exitInfo = { code, signal }; });
+
+    if (useStdinProfile && child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(profileJson, 'utf8');
+    }
     child.unref();
 
     await new Promise(r => setTimeout(r, 1200));
@@ -847,6 +1005,8 @@ function createManager(dataDir, deps = {}) {
       alreadyRunning: false,
       pid,
       mode: 'cli',
+      managedProfile: useStdinProfile,
+      ruleCount: useStdinProfile ? runtimeProfile.proxyRules.length : null,
       at: Date.now(),
       bootAt: Date.now() - os.uptime() * 1000,
     };
@@ -910,6 +1070,11 @@ function createManager(dataDir, deps = {}) {
     return { ok: true, stoppedPid: live.pid, stoppedMode: live.mode };
   }
 
+  async function restart(pbCfg = {}, runtimeRecord = null, startOpts = {}) {
+    await stop(pbCfg, runtimeRecord);
+    return start(pbCfg, null, startOpts);
+  }
+
   async function openUi(pbCfg = {}, runtimeRecord = null) {
     const live = await inspectLive(pbCfg, runtimeRecord);
     if (live.running && live.mode === 'cli') {
@@ -942,10 +1107,22 @@ function createManager(dataDir, deps = {}) {
     // Layer 1: Install & System Extension
     const gui = detectGuiBinary(pbCfg.guiPath, platform);
     const cli = detectCliBinary(pbCfg.cliPath, platform);
+    const useManagedProfile = Boolean(platform === 'darwin' && configMode === 'cli' && pbCfg.managedProfile !== false);
+    const savedManaged = useManagedProfile ? readSavedRuntimeProfile() : null;
     const [verRes, extRes, pbProfile] = await Promise.all([
       cli.found ? queryVerFn(cli) : Promise.resolve({ ok: false, version: null }),
       checkExtFn(platform, gui),
-      readActiveProfileFn(platform, requestedProfile),
+      savedManaged
+        ? Promise.resolve({
+          ok: true,
+          profileName: savedManaged.name || 'ProxyLauncher-Managed',
+          defaultProxy: savedManaged.proxyConfigs[0] || null,
+          proxies: savedManaged.proxyConfigs,
+          totalRules: savedManaged.proxyRules.length,
+          enabledRules: savedManaged.proxyRules.filter(r => r && r.enabled !== false).length,
+          managed: true,
+        })
+        : readActiveProfileFn(platform, requestedProfile),
     ]);
     cachedExt = extRes;
     cachedExtAt = Date.now();
@@ -1001,7 +1178,7 @@ function createManager(dataDir, deps = {}) {
       }
     }
     let portMismatchNote = '';
-    if (expectedUpstreamPort && pbProfile && pbProfile.ok && pbProfile.defaultProxy) {
+    if (expectedUpstreamPort && pbProfile && pbProfile.ok && pbProfile.defaultProxy && !pbProfile.managed) {
       const pbPort = Number(pbProfile.defaultProxy.port);
       if (Number.isInteger(pbPort) && pbPort !== Number(expectedUpstreamPort)) {
         portMismatchNote = `port mismatch: ProxyBridge :${pbPort} != Mihomo :${expectedUpstreamPort}`;
@@ -1066,10 +1243,14 @@ function createManager(dataDir, deps = {}) {
   return {
     dataDir,
     logPath,
+    runtimeProfilePath,
     readLogTail,
+    writeRuntimeProfile,
+    readSavedRuntimeProfile,
     getStatus,
     start,
     stop,
+    restart,
     openUi,
     runTest,
   };
@@ -1088,6 +1269,7 @@ module.exports = {
   parseVersionText,
   parseProfilesOutput,
   buildCliSpawnArgs,
+  buildRuntimePbProfile,
   checkSystemExtension,
   extractProfileArg,
   parseMacDefaultsPlist,

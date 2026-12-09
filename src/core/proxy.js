@@ -562,6 +562,169 @@ async function fetchIpInfo(ep) {
   };
 }
 
+function isLoopbackAddress(host) {
+  const h = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+  return h === '127.0.0.1' || h === 'localhost' || h === '::1' || h.startsWith('127.');
+}
+
+function detectConflictingSystemProxyPorts({ excludePorts = [], sysOverride = null, platform = process.platform } = {}) {
+  const excludeSet = new Set((Array.isArray(excludePorts) ? excludePorts : []).map(Number).filter(n => Number.isInteger(n) && n > 0));
+  const rawList = Array.isArray(sysOverride)
+    ? sysOverride
+    : (platform === 'win32' ? winSystemProxy() : (platform === 'darwin' ? macSystemProxy() : linuxSystemProxy()));
+
+  const ports = [];
+  const endpoints = [];
+  const seen = new Set();
+  for (const ep of rawList) {
+    if (!ep || !isLoopbackAddress(ep.host)) continue;
+    const p = Number(ep.port);
+    if (!Number.isInteger(p) || p <= 0 || p > 65535 || excludeSet.has(p)) continue;
+    if (!seen.has(p)) {
+      seen.add(p);
+      ports.push(p);
+      endpoints.push({ host: ep.host, port: p, scheme: ep.scheme || 'http' });
+    }
+  }
+  return { ports, endpoints };
+}
+
+function medianNumber(values) {
+  if (!values.length) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0
+    ? Math.round((sorted[mid - 1] + sorted[mid]) / 2)
+    : sorted[mid];
+}
+
+async function measureColdAndWarmHttps(ep, target, timeoutMs = 8000, tlsOpts = {}) {
+  const t0 = Date.now();
+  const useSocks = ep.kind === 'socks5';
+  const { sock, rest } = await (useSocks ? socks5Tunnel : httpTunnel)(ep, target, timeoutMs);
+  const left = Math.max(timeoutMs - (Date.now() - t0), 800);
+
+  return new Promise((resolve, reject) => {
+    if (rest && rest.length) sock.unshift(rest);
+    const secure = tls.connect({
+      socket: sock,
+      ...tlsTargetOptions(target.host),
+      ...tlsOpts,
+    });
+    let settled = false;
+    let stage = 0; // 0: waiting cold reply, 1: waiting warm reply
+    let buf = '';
+    let reqStart = t0;
+    let coldMs = null;
+
+    const fail = reason => {
+      if (settled) return;
+      settled = true;
+      secure.destroy();
+      reject(new Error(reason));
+    };
+
+    const sendReq = () => {
+      secure.write(`GET ${target.path || '/generate_204'} HTTP/1.1\r\nHost: ${target.host}\r\nConnection: keep-alive\r\n\r\n`);
+    };
+
+    sock.on('error', () => fail('socket error'));
+    secure.setTimeout(left);
+    secure.on('error', err => fail(err.code || err.message || 'tls error'));
+    secure.on('timeout', () => fail('timeout'));
+    secure.on('close', () => {
+      if (!settled) fail('connection closed');
+    });
+
+    secure.once('secureConnect', () => {
+      sendReq();
+    });
+
+    secure.on('data', chunk => {
+      buf += chunk.toString('latin1');
+      const endIdx = headEnd(buf);
+      if (endIdx === -1) return;
+      const head = buf.slice(0, endIdx);
+      const statusM = head.match(/^HTTP\/\d(?:\.\d)?\s+(\d{3})/);
+      if (!statusM) return fail('non-HTTP response');
+      const status = Number(statusM[1]);
+      if (status >= 500) return fail(`HTTP ${status}`);
+
+      // Consume any Content-Length body if present before reusing connection
+      const clM = head.match(/Content-Length:\s*(\d+)/i);
+      const cl = clM ? Number(clM[1]) : 0;
+      if (buf.length < endIdx + cl) return;
+
+      if (stage === 0) {
+        coldMs = Date.now() - reqStart;
+        stage = 1;
+        buf = buf.slice(endIdx + cl);
+        reqStart = Date.now();
+        sendReq();
+      } else {
+        const warmMs = Math.max(1, Date.now() - reqStart);
+        settled = true;
+        secure.destroy();
+        resolve({ ok: true, status, coldMs, warmMs });
+      }
+    });
+  });
+}
+
+async function benchmarkProxyChain(ep, {
+  samples = 5,
+  target = PREFLIGHT_TARGET,
+  timeoutMs = 8000,
+  tlsOptions = {},
+} = {}) {
+  if (!ep || !ep.host || !ep.port) {
+    return { ok: false, reason: 'No proxy endpoint available' };
+  }
+
+  const httpTimes = [];
+  const socksTimes = [];
+  if (ep.kind === 'mixed' || ep.kind === 'http') {
+    for (let i = 0; i < samples; i += 1) {
+      const r = await httpConnect(ep, PRIMARY_TARGET, Math.min(timeoutMs, 3500));
+      if (r.ok && Number.isFinite(r.rtt)) httpTimes.push(r.rtt);
+    }
+  }
+  if (ep.kind === 'mixed' || ep.kind === 'socks5') {
+    for (let i = 0; i < samples; i += 1) {
+      const r = await socks5Connect(ep, PRIMARY_TARGET, Math.min(timeoutMs, 3500));
+      if (r.ok && Number.isFinite(r.rtt)) socksTimes.push(r.rtt);
+    }
+  }
+
+  let coldMs = null;
+  let warmMs = null;
+  let status = null;
+  let reason = '';
+  try {
+    const cw = await measureColdAndWarmHttps(ep, target, timeoutMs, tlsOptions);
+    coldMs = cw.coldMs;
+    warmMs = cw.warmMs;
+    status = cw.status;
+  } catch (err) {
+    reason = err.message || 'benchmark failed';
+  }
+
+  const localHttpMs = medianNumber(httpTimes);
+  const localSocksMs = medianNumber(socksTimes);
+  const speedupRatio = coldMs && warmMs ? Number((coldMs / warmMs).toFixed(1)) : null;
+
+  return {
+    ok: coldMs !== null && warmMs !== null,
+    status,
+    reason,
+    localHttpMs,
+    localSocksMs,
+    coldMs,
+    warmMs,
+    speedupRatio,
+  };
+}
+
 module.exports = {
   scan,
   classify,
@@ -575,6 +738,8 @@ module.exports = {
   httpsOverProxy,
   checkPreflight,
   checkGoogle: checkPreflight,
+  detectConflictingSystemProxyPorts,
+  benchmarkProxyChain,
   PRIMARY_TARGET,
   SECONDARY_TARGET,
   LOGIN_TARGET: PRIMARY_TARGET,

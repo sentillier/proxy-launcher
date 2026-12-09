@@ -1,6 +1,7 @@
 const { spawn, spawnSync, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
+const appResolve = require('./app-resolve');
 
 function parseProcessList(text, platform = process.platform) {
   if (platform === 'win32') {
@@ -187,7 +188,7 @@ const NO_PROXY_VALUE = Array.from(new Set(
     .join(',').split(',').map(s => s.trim()).filter(Boolean),
 )).join(',');
 
-function buildEnv(ep, extraEnv = {}) {
+function buildEnv(ep, extraEnv = {}, { nodeEnvProxy = false } = {}) {
   const base = {};
   if (ep) {
     const httpVal = ep.kind === 'socks5' ? urlFor(ep, 'socks5') : urlFor(ep, 'http');
@@ -206,6 +207,9 @@ function buildEnv(ep, extraEnv = {}) {
       base.grpc_proxy = httpVal;
       base.no_grpc_proxy = NO_PROXY_VALUE;
     }
+    if (nodeEnvProxy) {
+      base.NODE_USE_ENV_PROXY = '1';
+    }
   }
   if (extraEnv && typeof extraEnv === 'object') {
     for (const [k, v] of Object.entries(extraEnv)) {
@@ -216,9 +220,22 @@ function buildEnv(ep, extraEnv = {}) {
   return base;
 }
 
+function shouldInjectChromiumFlags(appProfile, platform = process.platform) {
+  if (!appProfile || appProfile.kind !== 'desktop') return false;
+  if (appProfile.injectChromiumFlags) return true;
+  const routeMode = appResolve.resolveEffectiveRouteMode(appProfile, platform);
+  if (routeMode === 'direct-mihomo' || routeMode === 'hybrid') {
+    const bundlePath = appResolve.inferBundlePath(appProfile, platform);
+    if (bundlePath && appResolve.isChromiumMacBundle(bundlePath)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildLaunchArgs(ep, appProfile) {
   const args = [];
-  if (appProfile && appProfile.kind === 'desktop' && appProfile.injectChromiumFlags && ep) {
+  if (ep && shouldInjectChromiumFlags(appProfile)) {
     const scheme = ep.kind === 'socks5' ? 'socks5' : 'http';
     args.push(
       `--proxy-server=${scheme}://${ep.host}:${ep.port}`,
@@ -412,7 +429,10 @@ function raiseWindow(pid, appName, onResult) {
 }
 
 async function launchDesktop(ep, appProfile, onRaise, onSpawn) {
-  const env = { ...process.env, ...buildEnv(ep, appProfile.extraEnv) };
+  const env = {
+    ...process.env,
+    ...buildEnv(ep, appProfile.extraEnv, { nodeEnvProxy: appProfile.nodeEnvProxy !== false }),
+  };
   const args = buildLaunchArgs(ep, appProfile);
   const child = spawn(appProfile.path, args, {
     env,
@@ -445,11 +465,11 @@ const escapePowerShellSingle = s => `'${String(s).replace(/'/g, "''")}'`;
 const escapeCmdValue = s => String(s).replace(/"/g, '""');
 const escapeAppleScriptString = s => String(s).replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 
-function openTerminal({ type = 'powershell', workDir, ep, runCommand, extraArgs = [], extraEnv = {} }) {
+function openTerminal({ type = 'powershell', workDir, ep, runCommand, extraArgs = [], extraEnv = {}, nodeEnvProxy = false }) {
   const validDir = workDir && fs.existsSync(workDir)
     ? workDir
     : (process.env.USERPROFILE || process.env.HOME || process.cwd());
-  const injectedEnv = buildEnv(ep, extraEnv);
+  const injectedEnv = buildEnv(ep, extraEnv, { nodeEnvProxy });
   const env = { ...process.env, ...injectedEnv };
 
   if (process.platform === 'win32') {
@@ -540,6 +560,7 @@ function launchCli(ep, appProfile, { type, workDir } = {}) {
     runCommand: appProfile.path,
     extraArgs: appProfile.extraArgs || [],
     extraEnv: appProfile.extraEnv || {},
+    nodeEnvProxy: appProfile.nodeEnvProxy !== false,
   });
 }
 
@@ -554,6 +575,7 @@ module.exports = {
   processStartEpoch,
   killInstances,
   buildEnv,
+  shouldInjectChromiumFlags,
   buildLaunchArgs,
   buildProxyCommands,
   openTerminal,
