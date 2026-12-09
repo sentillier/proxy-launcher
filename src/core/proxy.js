@@ -390,15 +390,32 @@ async function tlsPingOverProxy(ep, target, timeout = 5000, tlsOpts = {}) {
   });
 }
 
+const RETRYABLE_TLS_ERRORS = new Set([
+  'ECONNRESET',
+  'EPIPE',
+  'connection closed',
+  'socket error',
+  'socket hang up',
+]);
+
+function isRetryableProbeError(reason) {
+  return RETRYABLE_TLS_ERRORS.has(String(reason || ''));
+}
+
 async function pingTargets(ep, timeout = 5000, opts = {}) {
   const targets = Array.isArray(opts.targets) ? opts.targets : PING_TARGETS;
   const tlsOpts = opts.tlsOptions || {};
+  const attempts = Number.isInteger(opts.attempts) && opts.attempts >= 1 ? opts.attempts : 2;
   if (!ep) {
     return Promise.all(targets.map(target => tlsPingDirect(target, timeout, tlsOpts)));
   }
 
   return Promise.all(targets.map(async target => {
-    const res = await tlsPingOverProxy(ep, target, timeout, tlsOpts);
+    let res = null;
+    for (let i = 0; i < attempts; i += 1) {
+      res = await tlsPingOverProxy(ep, target, timeout, tlsOpts);
+      if (res.ok || !isRetryableProbeError(res.reason)) break;
+    }
     return {
       ...target,
       ok: res.ok,
@@ -700,13 +717,18 @@ async function benchmarkProxyChain(ep, {
   let warmMs = null;
   let status = null;
   let reason = '';
-  try {
-    const cw = await measureColdAndWarmHttps(ep, target, timeoutMs, tlsOptions);
-    coldMs = cw.coldMs;
-    warmMs = cw.warmMs;
-    status = cw.status;
-  } catch (err) {
-    reason = err.message || 'benchmark failed';
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const cw = await measureColdAndWarmHttps(ep, target, timeoutMs, tlsOptions);
+      coldMs = cw.coldMs;
+      warmMs = cw.warmMs;
+      status = cw.status;
+      reason = '';
+      break;
+    } catch (err) {
+      reason = err.message || 'benchmark failed';
+      if (!isRetryableProbeError(reason)) break;
+    }
   }
 
   const localHttpMs = medianNumber(httpTimes);

@@ -1603,6 +1603,8 @@ test('proxy.detectConflictingSystemProxyPorts and benchmarkProxyChain cold vs wa
   await new Promise(r => tlsServer.listen(0, '127.0.0.1', r));
   const tlsPort = tlsServer.address().port;
 
+  let connectCount = 0;
+  let dropNextConnect = false;
   const mockHttpProxy = net.createServer(client => {
     sockets.add(client);
     client.on('close', () => sockets.delete(client));
@@ -1615,6 +1617,13 @@ test('proxy.detectConflictingSystemProxyPorts and benchmarkProxyChain cold vs wa
       client.pause();
       client.off('data', onData);
       const extra = buf.subarray(idx + 4);
+      connectCount += 1;
+      if (dropNextConnect) {
+        dropNextConnect = false;
+        client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
+        setTimeout(() => client.destroy(), 10);
+        return;
+      }
       setTimeout(() => {
         if (client.destroyed) return;
         client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -1644,6 +1653,20 @@ test('proxy.detectConflictingSystemProxyPorts and benchmarkProxyChain cold vs wa
     assert.equal(res.status, 204);
     assert.ok(res.coldMs >= 35, `expected coldMs >= 35, got ${res.coldMs}`);
     assert.ok(res.warmMs < res.coldMs, `expected warmMs (${res.warmMs}) < coldMs (${res.coldMs})`);
+
+    // pingTargets must recover from a single transient reset on attempt 1
+    dropNextConnect = true;
+    const beforeRetries = connectCount;
+    const retried = await proxy.pingTargets(
+      { host: '127.0.0.1', port: proxyPort, kind: 'http' },
+      3000,
+      {
+        targets: [{ host: 'localhost', port: tlsPort, id: 'google', label: 'Google' }],
+        tlsOptions: { ca: cert },
+      },
+    );
+    assert.equal(retried[0].ok, true);
+    assert.equal(connectCount - beforeRetries, 2, 'should have retried once after transient reset');
   } finally {
     for (const s of sockets) s.destroy();
     await Promise.all([
