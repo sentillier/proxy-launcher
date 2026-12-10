@@ -234,6 +234,11 @@ npm start
    - 几秒后 CH02 变为绿色运行状态。
    - 如果你此时开着 Clash Verge 系统代理（`:7897`），CH02 会显示 **`CLI · 已隔离系统代理 :7897 → :17890`**——看到这行字说明**双代理并存已经完美生效**！
 
+> [!TIP]
+> **小白必读：看不懂「动态托管 `--profile -`」和「本地脱壳桥」？两句话搞懂**
+> - **动态托管（`--profile -`）**：新用户**完全不需要**打开 ProxyBridge GUI 去手工配 Proxy 或 Rules！`-` 表示让原版 ProxyBridge 不读 GUI 里的旧配置，而是直接读取 `Proxy Launcher` 实时生成并喂给它的临时 JSON 规则（自动收集应用进程指纹、自动关闭冗余日志与全系统 DNS 拦截）；与 GUI 配置完全隔离、互不污染，你在启动台增删应用时会自动热同步。
+> - **本地脱壳桥（`:17890`）**：开着 Clash Verge 系统代理（`:7897`）时，Gemini / ChatGPT 这类苹果原生 App 会主动把请求发往 `127.0.0.1:7897`。ProxyBridge 会精准拦截这些受管 App 发往 `:7897` 的连接，套一层外盒发给脱壳桥 `:17890`；脱壳桥把外层 `CONNECT 127.0.0.1:7897` 剥掉，把里面真正的 `CONNECT gemini.google.com:443` 原样交给 Mihomo `:7890`（避免代理套娃、保住完整域名、本机耗时仅 1–2 ms，且完全不影响浏览器走 Clash Verge）。
+
 ### 第 4 步：添加你要走专线的软件（启动台）
 
 在下方 **「多应用注入与启动」** 区域点击 **`+ 新增`**，把你需要走 Mihomo 专线的软件一个个加进来：
@@ -278,7 +283,33 @@ npm start
 
 ---
 
-## 9. 常见问题排错（小白救急箱）
+## 9. CH01 / CH02 配置文件默认保存路径速查
+
+所有托管文件统一放在 `Proxy Launcher` 的隔离数据目录下，**不会修改**系统里的其他软件配置：
+
+- **macOS**：`~/Library/Application Support/proxy-launcher/`
+- **Windows**：`%APPDATA%\proxy-launcher\`
+- **Linux**：`~/.config/proxy-launcher/`
+
+目录内的文件分工如下（以下路径以 macOS 为例，Windows/Linux 替换前缀即可）：
+
+| 模块 | 默认保存路径 | 用途说明 |
+|---|---|---|
+| **总控配置** | `~/Library/Application Support/proxy-launcher/config.json` | 保存 CH01/CH02 开关、端口、启动台应用列表与路由策略 |
+| **CH01（Mihomo）运行时配置** | `~/Library/Application Support/proxy-launcher/mihomo/runtime.yaml` | **Mihomo 实际加载的配置**（由 Proxy Launcher 自动注入端口、性能调优、AnyTLS 会话池、`⚡Auto-Best`、纯 IP Sniffer，每次启动自动刷新） |
+| **CH01 订阅缓存** | `~/Library/Application Support/proxy-launcher/mihomo/subscription.yaml` | 使用「订阅 URL」模式时，下载缓存的原始订阅 YAML |
+| **CH01 节点记忆库** | `~/Library/Application Support/proxy-launcher/mihomo/cache.db` | Mihomo 保存的策略组选择记忆（你在 Web 面板切换的节点存在这里） |
+| **CH01 日志与面板** | `~/Library/Application Support/proxy-launcher/mihomo/mihomo.log`<br>`~/Library/Application Support/proxy-launcher/mihomo/ui/` | Mihomo 运行日志与本地内置 Web 面板静态文件 |
+| **CH02（ProxyBridge）托管规则快照** | `~/Library/Application Support/proxy-launcher/proxybridge/runtime.pbprofile` | 动态托管模式自动生成的 JSON 规则副本（启动时通过 `--cli --profile -` 喂给 ProxyBridge，可直接打开检查当前生效规则） |
+| **CH02 运行日志** | `~/Library/Application Support/proxy-launcher/proxybridge/proxybridge.log` | ProxyBridge CLI 的启动状态与扩展加载日志 |
+
+> **附注（两处不会被改动的位置）**：
+> - 若 CH01 使用「本地文件」作为配置源（例如 Homebrew 默认路径 `/opt/homebrew/etc/mihomo/config.yaml`），Proxy Launcher **只读取、绝不修改**你的源文件。
+> - ProxyBridge GUI 自身的历史配置保存在 macOS 偏好设置 `~/Library/Preferences/com.interceptsuite.ProxyBridge.plist`；CH02 动态托管模式**不会读写它**，二者彻底隔离。
+
+---
+
+## 10. 常见问题排错（小白救急箱）
 
 ### Q1：点击启动 ProxyBridge 时报错「检测到 ProxyBridge GUI 正在运行，已阻止启动 CLI」？
 **解决**：看电脑屏幕最右上角的菜单栏，找到 ProxyBridge 图标 → 点 **Quit** 彻底退出它，再回到 `Proxy Launcher` 点启动即可。
@@ -305,7 +336,7 @@ npm start
 
 ---
 
-## 10. Windows 用户差异速览
+## 11. Windows 用户差异速览
 
 如果你在 **Windows 10 / 11** 上搭建，整体流程与上面完全一致，仅以下 3 处不同：
 
