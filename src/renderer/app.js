@@ -2579,6 +2579,7 @@ function refreshPbModalHints() {
 
 function openPbModal() {
   const pc = state.pbConfig || {};
+  const ps = state.pbStatus || {};
   state.pbModal.open = true;
   if (els.pbModalErr) {
     els.pbModalErr.hidden = true;
@@ -2761,7 +2762,19 @@ if (els.btnPbToggle) els.btnPbToggle.addEventListener('click', handlePbToggle);
 if (els.btnPbRestart) els.btnPbRestart.addEventListener('click', handlePbRestart);
 if (els.btnPbTest) els.btnPbTest.addEventListener('click', handlePbTest);
 if (els.btnPbOpenUi) els.btnPbOpenUi.addEventListener('click', handlePbOpenUi);
-if (els.btnPbConfig) els.btnPbConfig.addEventListener('click', openPbModal);
+if (els.btnPbConfig) {
+  els.btnPbConfig.addEventListener('click', () => {
+    // A throw inside the modal builder must never look like a dead button:
+    // surface it in the console and leave the modal state consistent.
+    try {
+      openPbModal();
+    } catch (err) {
+      console.error('[CH02] failed to open ProxyBridge config modal:', err);
+      state.pbModal.open = false;
+      if (els.pbModal) els.pbModal.hidden = true;
+    }
+  });
+}
 
 /* --- mobilebridge engine & modal ------------------------------------------ */
 

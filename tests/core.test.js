@@ -5,6 +5,7 @@ const net = require('net');
 const os = require('os');
 const path = require('path');
 const tls = require('tls');
+const vm = require('vm');
 const { execFileSync } = require('child_process');
 
 const Config = require('../src/core/config');
@@ -1675,4 +1676,53 @@ test('proxy.detectConflictingSystemProxyPorts and benchmarkProxyChain cold vs wa
     ]);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('renderer openPbModal opens the CH02 dialog (no undeclared reference regression)', () => {
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+  const start = appSrc.indexOf('function openPbModal(');
+  assert.notEqual(start, -1, 'openPbModal must exist in the renderer');
+  let depth = 0;
+  let end = -1;
+  for (let i = appSrc.indexOf('{', start); i < appSrc.length; i += 1) {
+    if (appSrc[i] === '{') depth += 1;
+    else if (appSrc[i] === '}') {
+      depth -= 1;
+      if (depth === 0) { end = i + 1; break; }
+    }
+  }
+  assert.notEqual(end, -1, 'openPbModal body must be balanced');
+  const fnSrc = appSrc.slice(start, end);
+
+  const el = () => ({
+    value: '', checked: false, hidden: true, textContent: '', className: '',
+    focus() {}, classList: { toggle() {}, add() {}, remove() {} },
+  });
+  const els = {
+    pbModalErr: el(), pbGuiPath: el(), pbCliPath: el(), pbCliArgs: el(), pbTestUrl: el(),
+    pbStopOnQuit: el(), pbManagedProfile: el(), pbReclaimSysProxy: el(), pbFastDnsOff: el(),
+    pbManagedHint: el(), pbModal: el(),
+  };
+  const sandbox = {
+    console,
+    els,
+    state: {
+      pbConfig: { mode: 'cli', cliArgs: '--profile Default' },
+      pbStatus: { runtimeProfileSummary: { ruleCount: 3 } },
+      unwrapStatus: { running: true, port: 17890, upstreamPort: 7890, trapPorts: [7897] },
+      pbModal: { open: false },
+    },
+    window: { launcher: { pbStatus: () => Promise.resolve({ running: true }) } },
+    t: k => k,
+    syncPbModalMode: () => {},
+    refreshPbModalHints: () => {},
+  };
+  vm.createContext(sandbox);
+  vm.runInContext(`${fnSrc}\n;globalThis.__openPbModal = openPbModal;`, sandbox);
+
+  sandbox.__openPbModal();
+  assert.equal(sandbox.state.pbModal.open, true);
+  assert.equal(els.pbModal.hidden, false, 'dialog must become visible');
+  assert.match(els.pbManagedHint.textContent, /Unwrap :17890 -> :7890/);
+  assert.match(els.pbManagedHint.textContent, /Managed rules: 3/);
 });
