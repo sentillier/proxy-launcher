@@ -57,6 +57,7 @@ const els = {
   mBinPath: $('mBinPath'), btnPickMihomoBin: $('btnPickMihomoBin'), mBinHint: $('mBinHint'),
   mSourceSeg: $('mSourceSeg'), mUrlGroup: $('mUrlGroup'), mFileGroup: $('mFileGroup'),
   mSubUrl: $('mSubUrl'), mLocalYaml: $('mLocalYaml'), btnPickMihomoYaml: $('btnPickMihomoYaml'),
+  mUsSyncTarget: $('mUsSyncTarget'),
   mPort: $('mPort'), mCtrlPort: $('mCtrlPort'), mSecret: $('mSecret'),
   mOverridePreview: $('mOverridePreview'), mStopOnQuit: $('mStopOnQuit'),
   mPerfOptimize: $('mPerfOptimize'), mAnytlsPool: $('mAnytlsPool'), mAutoFailover: $('mAutoFailover'),
@@ -180,6 +181,7 @@ const state = {
     sourceType: 'url',
     subscriptionUrl: '',
     localConfigPath: '',
+    usSyncTargetPath: '',
     port: 7890,
     ctrlPort: 19090,
     secret: '',
@@ -505,7 +507,7 @@ function renderMihomoBar() {
   els.btnMihomoRestart.hidden = !running;
   els.btnMihomoRestart.disabled = Boolean(busy);
   els.btnMihomoWebUI.disabled = !running || Boolean(busy);
-  els.btnMihomoUpdateSub.disabled = busy === 'updating' || busy === 'starting' || busy === 'restarting' || (mc.sourceType === 'file') || !mc.subscriptionUrl;
+  els.btnMihomoUpdateSub.disabled = busy === 'updating' || busy === 'starting' || busy === 'restarting' || (mc.sourceType !== 'file' && !mc.subscriptionUrl);
   els.btnMihomoConfig.disabled = Boolean(busy);
 
   const detectedPath = ms.binPath || mc.binPath;
@@ -2250,6 +2252,7 @@ function openMihomoModal(initialErr = '') {
   syncMihomoSourceSeg(mc.sourceType || 'url');
   els.mSubUrl.value = mc.subscriptionUrl || '';
   els.mLocalYaml.value = mc.localConfigPath || '';
+  if (els.mUsSyncTarget) els.mUsSyncTarget.value = mc.usSyncTargetPath || '';
   els.mPort.value = mc.port || 7890;
   els.mCtrlPort.value = mc.ctrlPort || 19090;
   els.mSecret.value = mc.secret || '';
@@ -2422,6 +2425,7 @@ els.btnMihomoModalSave.addEventListener('click', async () => {
     sourceType,
     subscriptionUrl,
     localConfigPath,
+    usSyncTargetPath: els.mUsSyncTarget ? els.mUsSyncTarget.value.trim() : '',
     port,
     ctrlPort,
     secret: els.mSecret.value.trim(),

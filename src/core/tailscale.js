@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const http = require('http');
 const { spawn, spawnSync, execFile } = require('child_process');
 const appResolve = require('./app-resolve');
 const launch = require('./launch');
@@ -9,6 +10,11 @@ const DEFAULT_SERVE_PORT = 58470;
 const DEFAULT_SERVE_HTTPS_PORT = 443;
 const ADMIN_CONSOLE_URL = 'https://login.tailscale.com/admin/machines';
 const MAC_EXTENSION_BUNDLE_ID = 'io.tailscale.ipn.macsys.network-extension';
+const MAC_LOCALAPI_DIR = '/Library/Tailscale';
+const UNIX_LOCALAPI_SOCKETS = [
+  '/var/run/tailscale/tailscaled.sock',
+  '/run/tailscale/tailscaled.sock',
+];
 const STATUS_CACHE_TTL_MS = 15000;
 const VERSION_CACHE_TTL_MS = 30000;
 
@@ -498,6 +504,151 @@ function isDaemonMissingError(text) {
   return /failed to connect to local tailscaled|is tailscaled running|no such file or directory.*tailscaled|cannot connect to.*tailscaled/i.test(String(text || ''));
 }
 
+function isMacAppBundleCli(cliPath, platform = process.platform) {
+  if (platform !== 'darwin' || !cliPath) return false;
+  const target = String(cliPath);
+  if (/\.app\/Contents\/MacOS\//i.test(target)) return true;
+  try {
+    const resolved = fs.realpathSync(target);
+    if (/\.app\/Contents\/MacOS\//i.test(resolved)) return true;
+  } catch { /* ignore */ }
+  try {
+    const stat = fs.statSync(target);
+    if (stat.isFile() && stat.size > 0 && stat.size <= 2048) {
+      const content = fs.readFileSync(target, 'utf8');
+      if (content.startsWith('#!') && /Tailscale\.app\/Contents\/MacOS\//i.test(content)) {
+        return true;
+      }
+    }
+  } catch { /* ignore */ }
+  return false;
+}
+
+function hasStandaloneTailscaled(processList) {
+  if (!Array.isArray(processList)) return false;
+  return processList.some(p => {
+    if (!p) return false;
+    const name = String(p.name || '').toLowerCase();
+    const comm = String(p.comm || '').toLowerCase();
+    return name === 'tailscaled'
+      || name === 'tailscaled.exe'
+      || /[/\\]tailscaled(?:\.exe)?$/.test(comm);
+  });
+}
+
+function discoverLocalApiEndpoint({
+  platform = process.platform,
+  macSysDir = MAC_LOCALAPI_DIR,
+  unixSocketPaths = UNIX_LOCALAPI_SOCKETS,
+} = {}) {
+  if (platform === 'darwin' && macSysDir) {
+    try {
+      const ipnPortPath = path.join(macSysDir, 'ipnport');
+      let portStr = '';
+      try {
+        portStr = fs.readlinkSync(ipnPortPath);
+      } catch {
+        portStr = fs.readFileSync(ipnPortPath, 'utf8');
+      }
+      const port = Number(String(portStr || '').trim());
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        const tokenCandidates = [
+          path.join(macSysDir, `sameuserproof-ro-${port}`),
+          path.join(macSysDir, `sameuserproof-${port}`),
+        ];
+        for (const tokenPath of tokenCandidates) {
+          try {
+            const token = fs.readFileSync(tokenPath, 'utf8').trim();
+            if (token) {
+              return { kind: 'tcp', host: '127.0.0.1', port, token };
+            }
+          } catch { /* try next */ }
+        }
+      }
+    } catch { /* fallback to unix socket */ }
+  }
+
+  if (platform === 'darwin' || platform === 'linux') {
+    for (const sockPath of (unixSocketPaths || [])) {
+      try {
+        if (sockPath && fs.statSync(sockPath).isSocket()) {
+          return { kind: 'unix', socketPath: sockPath };
+        }
+      } catch { /* ignore */ }
+    }
+  }
+
+  return null;
+}
+
+function requestLocalApi(endpoint, apiPath, timeoutMs = 2500) {
+  return new Promise(resolve => {
+    if (!endpoint || !apiPath) {
+      resolve({ ok: false, statusCode: 0, body: '', error: new Error('Invalid LocalAPI endpoint') });
+      return;
+    }
+
+    const headers = { Host: 'local-tailscaled.sock' };
+    const reqOpts = {
+      method: 'GET',
+      path: apiPath,
+      headers,
+      timeout: timeoutMs,
+    };
+
+    if (endpoint.kind === 'tcp') {
+      reqOpts.host = endpoint.host || '127.0.0.1';
+      reqOpts.port = endpoint.port;
+      if (endpoint.token) {
+        headers.Authorization = `Basic ${Buffer.from(`:${endpoint.token}`).toString('base64')}`;
+      }
+    } else if (endpoint.kind === 'unix') {
+      reqOpts.socketPath = endpoint.socketPath;
+    } else {
+      resolve({ ok: false, statusCode: 0, body: '', error: new Error('Unsupported LocalAPI endpoint kind') });
+      return;
+    }
+
+    let settled = false;
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
+    const req = http.request(reqOpts, res => {
+      const chunks = [];
+      let totalBytes = 0;
+      const maxBytes = 4 * 1024 * 1024;
+      res.on('data', chunk => {
+        totalBytes += chunk.length;
+        if (totalBytes <= maxBytes) chunks.push(chunk);
+      });
+      res.on('end', () => {
+        const body = Buffer.concat(chunks).toString('utf8');
+        const statusCode = res.statusCode || 0;
+        finish({
+          ok: statusCode >= 200 && statusCode < 300,
+          statusCode,
+          body,
+          error: null,
+        });
+      });
+      res.on('error', err => {
+        finish({ ok: false, statusCode: res.statusCode || 0, body: '', error: err });
+      });
+    });
+
+    req.on('timeout', () => {
+      req.destroy(new Error('LocalAPI request timed out'));
+    });
+    req.on('error', err => {
+      finish({ ok: false, statusCode: 0, body: '', error: err });
+    });
+    req.end();
+  });
+}
+
 function createManager(dataDir, deps = {}) {
   const platform = deps.platform || process.platform;
   const homeDir = deps.homeDir || os.homedir();
@@ -508,9 +659,35 @@ function createManager(dataDir, deps = {}) {
   const detectGuiFn = deps.detectGuiBinary || ((cfgPath) => detectGuiBinary(cfgPath, platform, homeDir, env));
   const detectCliFn = deps.detectCliBinary || ((cfgPath) => detectCliBinary(cfgPath, platform, homeDir, env));
   const openExternalFn = deps.openExternal || null;
+  const statusCacheTtlMs = Number.isFinite(deps.statusCacheTtlMs) ? deps.statusCacheTtlMs : STATUS_CACHE_TTL_MS;
+  const hasCustomLocalApi = deps.localApiRequest !== undefined
+    || deps.localApiDir !== undefined
+    || deps.localApiSocketPaths !== undefined;
+  const localApiRequestFn = deps.localApiRequest !== undefined
+    ? deps.localApiRequest
+    : (deps.execFile && !hasCustomLocalApi
+      ? null
+      : async (apiPath, timeoutMs = 2500) => {
+        const endpoint = discoverLocalApiEndpoint({
+          platform,
+          macSysDir: deps.localApiDir !== undefined ? deps.localApiDir : MAC_LOCALAPI_DIR,
+          unixSocketPaths: deps.localApiSocketPaths !== undefined ? deps.localApiSocketPaths : UNIX_LOCALAPI_SOCKETS,
+        });
+        if (!endpoint) {
+          return { ok: false, statusCode: 0, body: '', error: new Error('LocalAPI endpoint not found') };
+        }
+        return requestLocalApi(endpoint, apiPath, timeoutMs);
+      });
 
   let cachedVer = null;
   let cachedVerAt = 0;
+  let cachedProbe = null;
+  let cachedProbeAt = 0;
+
+  function invalidateProbeCache() {
+    cachedProbe = null;
+    cachedProbeAt = 0;
+  }
 
   async function runCli(cliBin, args, timeoutMs = 8000) {
     if (!cliBin || !cliBin.found) {
@@ -522,52 +699,111 @@ function createManager(dataDir, deps = {}) {
     });
   }
 
-  async function inspectLive(tsCfg = {}, runtimeRecord = null, processList = null) {
+  async function inspectLive(tsCfg = {}, runtimeRecord = null, processList = null, { forceRefresh = false } = {}) {
     const gui = detectGuiFn(tsCfg.guiPath);
     const cli = detectCliFn(tsCfg.cliPath);
     const list = Array.isArray(processList) ? processList : await listProcessesFn();
     const guiProcs = pickTailscaleGuiProcesses(list, { guiPath: gui.path, platform });
     const guiRunning = guiProcs.length > 0;
     const guiPid = guiProcs[0] ? guiProcs[0].pid : null;
+    const servePort = Number(tsCfg.servePort) || DEFAULT_SERVE_PORT;
+    const serveHttpsPort = Number(tsCfg.serveHttpsPort) || DEFAULT_SERVE_HTTPS_PORT;
+    const cacheKey = `${gui.path}|${cli.path}|${servePort}|${serveHttpsPort}`;
+    const now = Date.now();
 
     let statusInfo = null;
     let statusRawErr = '';
     let versionWarning = '';
-    if (cli.found) {
-      const stRes = await runCli(cli, ['status', '--json'], 5000);
-      const combinedWarn = `${stRes.stdout}\n${stRes.stderr}`;
-      if (/!= tailscaled server version/i.test(combinedWarn)) {
-        versionWarning = combinedWarn.split(/\r?\n/).find(l => /!= tailscaled server version/i.test(l)) || '';
-      }
-      const parsed = parseStatusJson(stRes.stdout);
-      if (parsed.ok) {
-        statusInfo = parsed;
-      } else {
-        statusRawErr = (stRes.stderr || stRes.stdout || (stRes.error && stRes.error.message) || '').trim();
-      }
-    }
-
-    const servePort = Number(tsCfg.servePort) || DEFAULT_SERVE_PORT;
-    const serveHttpsPort = Number(tsCfg.serveHttpsPort) || DEFAULT_SERVE_HTTPS_PORT;
     let serve = parseServeStatusJson('', servePort, serveHttpsPort);
-    if (cli.found && (guiRunning || (statusInfo && statusInfo.running))) {
-      const svRes = await runCli(cli, ['serve', 'status', '--json'], 4000);
-      serve = parseServeStatusJson(svRes.stdout, servePort, serveHttpsPort);
-    }
+    let probeSource = 'none';
 
-    const now = Date.now();
-    if (statusInfo && statusInfo.version) {
-      cachedVer = parseVersionOutput(statusInfo.version) || statusInfo.version;
-      cachedVerAt = now;
-    } else if (cli.found && (!cachedVer || now - cachedVerAt > VERSION_CACHE_TTL_MS)) {
-      const vRes = await runCli(cli, ['version'], 3000);
-      if (vRes.ok) {
-        const parsedVer = parseVersionOutput(vRes.stdout || vRes.stderr);
-        if (parsedVer) {
-          cachedVer = parsedVer;
-          cachedVerAt = Date.now();
+    const cacheHit = !forceRefresh
+      && statusCacheTtlMs > 0
+      && cachedProbe
+      && cachedProbe.cacheKey === cacheKey
+      && cachedProbe.guiRunning === guiRunning
+      && (now - cachedProbeAt) < statusCacheTtlMs;
+
+    if (cacheHit) {
+      statusInfo = cachedProbe.statusInfo;
+      statusRawErr = cachedProbe.statusRawErr;
+      versionWarning = cachedProbe.versionWarning;
+      serve = cachedProbe.serve;
+      probeSource = cachedProbe.probeSource;
+    } else {
+      let localApiUsed = false;
+      if (typeof localApiRequestFn === 'function') {
+        const apiRes = await localApiRequestFn('/localapi/v0/status', 2500);
+        if (apiRes && apiRes.ok) {
+          const parsed = parseStatusJson(apiRes.body);
+          if (parsed.ok) {
+            statusInfo = parsed;
+            localApiUsed = true;
+            probeSource = 'localapi';
+          }
         }
       }
+
+      if (localApiUsed) {
+        if (guiRunning || (statusInfo && statusInfo.running)) {
+          const svApiRes = await localApiRequestFn('/localapi/v0/serve-config', 2500);
+          if (svApiRes && svApiRes.ok) {
+            serve = parseServeStatusJson(svApiRes.body, servePort, serveHttpsPort);
+          }
+        }
+      } else {
+        const cliTouchesMacApp = isMacAppBundleCli(cli.path, platform);
+        const allowCliProbe = cli.found && (!cliTouchesMacApp || guiRunning || hasStandaloneTailscaled(list));
+
+        if (allowCliProbe) {
+          probeSource = 'cli';
+          const stRes = await runCli(cli, ['status', '--json'], 5000);
+          const combinedWarn = `${stRes.stdout}\n${stRes.stderr}`;
+          if (/!= tailscaled server version/i.test(combinedWarn)) {
+            versionWarning = combinedWarn.split(/\r?\n/).find(l => /!= tailscaled server version/i.test(l)) || '';
+          }
+          const parsed = parseStatusJson(stRes.stdout);
+          if (parsed.ok) {
+            statusInfo = parsed;
+          } else {
+            statusRawErr = (stRes.stderr || stRes.stdout || (stRes.error && stRes.error.message) || '').trim();
+          }
+
+          if (guiRunning || (statusInfo && statusInfo.running)) {
+            const svRes = await runCli(cli, ['serve', 'status', '--json'], 4000);
+            serve = parseServeStatusJson(svRes.stdout, servePort, serveHttpsPort);
+          }
+        }
+      }
+
+      if (statusInfo && statusInfo.version) {
+        cachedVer = parseVersionOutput(statusInfo.version) || statusInfo.version;
+        cachedVerAt = now;
+      } else if (!localApiUsed && cli.found && (!cachedVer || now - cachedVerAt > VERSION_CACHE_TTL_MS)) {
+        const cliTouchesMacApp = isMacAppBundleCli(cli.path, platform);
+        const allowVersionProbe = !cliTouchesMacApp || guiRunning || hasStandaloneTailscaled(list);
+        if (allowVersionProbe) {
+          const vRes = await runCli(cli, ['version'], 3000);
+          if (vRes.ok) {
+            const parsedVer = parseVersionOutput(vRes.stdout || vRes.stderr);
+            if (parsedVer) {
+              cachedVer = parsedVer;
+              cachedVerAt = Date.now();
+            }
+          }
+        }
+      }
+
+      cachedProbe = {
+        cacheKey,
+        guiRunning,
+        statusInfo,
+        statusRawErr,
+        versionWarning,
+        serve,
+        probeSource,
+      };
+      cachedProbeAt = Date.now();
     }
 
     const running = Boolean(statusInfo && statusInfo.running);
@@ -597,10 +833,11 @@ function createManager(dataDir, deps = {}) {
       backendState,
       mode,
       source,
+      probeSource,
     };
   }
 
-  async function getStatus(tsCfg = {}, runtimeRecord = null, processList = null, { skipProbe = false } = {}) {
+  async function getStatus(tsCfg = {}, runtimeRecord = null, processList = null, { skipProbe = false, forceRefresh = false } = {}) {
     const configMode = tsCfg.mode === 'cli' ? 'cli' : 'gui';
     const servePort = Number(tsCfg.servePort) || DEFAULT_SERVE_PORT;
     const serveHttpsPort = Number(tsCfg.serveHttpsPort) || DEFAULT_SERVE_HTTPS_PORT;
@@ -636,7 +873,7 @@ function createManager(dataDir, deps = {}) {
       };
     }
 
-    const live = await inspectLive(tsCfg, runtimeRecord, processList);
+    const live = await inspectLive(tsCfg, runtimeRecord, processList, { forceRefresh });
     const st = live.statusInfo;
     const daemonMissing = Boolean(live.statusRawErr && isDaemonMissingError(live.statusRawErr));
 
@@ -686,6 +923,7 @@ function createManager(dataDir, deps = {}) {
       cliDetected: live.cli.found,
       cliPath: live.cli.path,
       daemonMissing,
+      probeSource: live.probeSource,
     };
   }
 
@@ -723,6 +961,7 @@ function createManager(dataDir, deps = {}) {
   }
 
   async function start(tsCfg = {}, runtimeRecord = null) {
+    invalidateProbeCache();
     const wantMode = tsCfg.mode === 'cli' ? 'cli' : 'gui';
     const gui = detectGuiFn(tsCfg.guiPath);
     const cli = detectCliFn(tsCfg.cliPath);
@@ -845,6 +1084,7 @@ function createManager(dataDir, deps = {}) {
   }
 
   async function stop(tsCfg = {}, runtimeRecord = null, { sync = false } = {}) {
+    invalidateProbeCache();
     const cli = detectCliFn(tsCfg.cliPath);
     const gui = detectGuiFn(tsCfg.guiPath);
     const effectiveMode = (runtimeRecord && runtimeRecord.mode) || (tsCfg.mode === 'cli' ? 'cli' : 'gui');
@@ -917,6 +1157,7 @@ function createManager(dataDir, deps = {}) {
   }
 
   async function toggleServe(tsCfg = {}, { enable } = {}) {
+    invalidateProbeCache();
     const cli = detectCliFn(tsCfg.cliPath);
     if (!cli.found) {
       return { ok: false, errKey: 'err.tsCliMissing', reason: 'tailscale CLI not found' };
@@ -976,7 +1217,7 @@ function createManager(dataDir, deps = {}) {
   }
 
   async function runTest(tsCfg = {}, runtimeRecord = null) {
-    const status = await getStatus(tsCfg, runtimeRecord);
+    const status = await getStatus(tsCfg, runtimeRecord, null, { forceRefresh: true });
     const cli = detectCliFn(tsCfg.cliPath);
     const steps = [];
 
@@ -1099,7 +1340,11 @@ function createManager(dataDir, deps = {}) {
     toggleServe,
     openUi,
     runTest,
-    clearCache: () => { cachedVer = null; cachedVerAt = 0; },
+    clearCache: () => {
+      cachedVer = null;
+      cachedVerAt = 0;
+      invalidateProbeCache();
+    },
   };
 }
 
@@ -1108,10 +1353,16 @@ module.exports = {
   DEFAULT_SERVE_HTTPS_PORT,
   ADMIN_CONSOLE_URL,
   MAC_EXTENSION_BUNDLE_ID,
+  MAC_LOCALAPI_DIR,
+  UNIX_LOCALAPI_SOCKETS,
   STATUS_CACHE_TTL_MS,
   detectGuiBinary,
   detectCliBinary,
   pickTailscaleGuiProcesses,
+  isMacAppBundleCli,
+  hasStandaloneTailscaled,
+  discoverLocalApiEndpoint,
+  requestLocalApi,
   parseVersionOutput,
   parseStatusJson,
   parseServeStatusJson,

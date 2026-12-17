@@ -5,6 +5,7 @@ const http = require('http');
 const https = require('https');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
+const yaml = require('js-yaml');
 
 const DEFAULT_MIHOMO_PORT = 7890;
 const DEFAULT_CTRL_PORT = 19090;
@@ -48,6 +49,20 @@ const PRIMARY_SELECT_GROUP_NAMES = new Set([
 ]);
 
 const INFO_NODE_RE = /剩余流量|到期|官网|套餐|重置|expire|traffic/i;
+
+// US 节点识别：名字带 🇺🇸 旗标，或含独立的 US 词（例如 'US高倍' / '[Hy2]US 01'）。
+const US_FLAG = '🇺🇸';
+const US_WORD_RE = /(?<![A-Za-z])US(?![A-Za-z])/;
+
+function isUsNodeName(name) {
+  if (typeof name !== 'string') return false;
+  return name.includes(US_FLAG) || US_WORD_RE.test(name);
+}
+
+// 把对象序列化成单行 flow 风格 YAML（对应 py 脚本的 flow_line）。
+function flowLine(obj) {
+  return yaml.dump(obj, { flowLevel: 0, noRefs: true, sortKeys: false, lineWidth: -1 }).replace(/\n$/, '');
+}
 
 function isClashVergePath(filePath) {
   if (!filePath || typeof filePath !== 'string') return false;
@@ -967,6 +982,119 @@ function createManager(dataDir) {
     };
   }
 
+  // 原生移植 update_mihomo_us.py：把 runtime.yaml 里的 US 节点同步到目标 mihomo
+  // config.yaml（整体替换 proxies 段、刷新 proxy-groups 的 US 引用），写前备份、写后校验。
+  function syncUsNodes(mihomoCfg = {}) {
+    const targetPath = (typeof mihomoCfg.usSyncTargetPath === 'string' && mihomoCfg.usSyncTargetPath.trim())
+      ? mihomoCfg.usSyncTargetPath.trim()
+      : '/opt/homebrew/etc/mihomo/config.yaml';
+
+    if (!isRegularFile(runtimePath)) {
+      throw new Error('runtime.yaml 不存在，请先启动/刷新一次米哈游托管配置后再同步');
+    }
+    if (!isRegularFile(targetPath)) {
+      throw new Error(`目标配置文件不存在: ${targetPath}`);
+    }
+
+    const srcData = yaml.load(fs.readFileSync(runtimePath, 'utf8')) || {};
+    const srcProxies = Array.isArray(srcData.proxies) ? srcData.proxies : [];
+    const usNodes = srcProxies.filter(p => p && isUsNodeName(p.name));
+    if (!usNodes.length) {
+      throw new Error('runtime.yaml 中没有识别到任何 US 节点，未做修改');
+    }
+    const usNames = usNodes.map(p => p.name);
+
+    const tgtText = fs.readFileSync(targetPath, 'utf8');
+    const lines = tgtText.split('\n');
+    const proxiesRange = findTopLevelRange(lines, 'proxies');
+    const groupsRange = findTopLevelRange(lines, 'proxy-groups');
+    const anchorRange = findTopLevelRange(lines, 'rule-anchor');
+    if (!proxiesRange || !groupsRange || !anchorRange) {
+      throw new Error('目标文件缺少 proxies / proxy-groups / rule-anchor 顶层段，无法安全定位');
+    }
+
+    const tgtData = yaml.load(tgtText) || {};
+    const tgtProxies = Array.isArray(tgtData.proxies) ? tgtData.proxies : [];
+    const tgtGroups = Array.isArray(tgtData['proxy-groups']) ? tgtData['proxy-groups'] : [];
+    const oldUsNames = new Set(tgtProxies.filter(p => p && isUsNodeName(p.name)).map(p => p.name));
+
+    // 差异统计（用于日志）
+    const oldByName = new Map(tgtProxies.filter(p => p && p.name).map(p => [p.name, p]));
+    let added = 0;
+    let updated = 0;
+    for (const n of usNodes) {
+      const old = oldByName.get(n.name);
+      if (!old) {
+        added += 1;
+        continue;
+      }
+      const changed = Object.keys(n).some(k => JSON.stringify(old[k]) !== JSON.stringify(n[k]));
+      if (changed) updated += 1;
+    }
+    const removed = [...oldUsNames].filter(n => !usNames.includes(n)).length;
+
+    const newProxiesLines = usNodes.map(node => '    - ' + flowLine(node));
+    const newGroupsLines = tgtGroups.map(grp => {
+      const members = Array.isArray(grp.proxies) ? grp.proxies : [];
+      const rebuilt = [];
+      let inserted = false;
+      for (const m of members) {
+        if (oldUsNames.has(m)) {
+          if (!inserted) {
+            rebuilt.push(...usNames);
+            inserted = true;
+          }
+          // 旧 US 名丢弃（已被新集合替代）
+        } else {
+          rebuilt.push(m);
+        }
+      }
+      const grp2 = { ...grp };
+      grp2.proxies = inserted ? rebuilt : members;
+      return '    - ' + flowLine(grp2);
+    });
+
+    const newText = [
+      ...lines.slice(0, proxiesRange.start),
+      'proxies:',
+      ...newProxiesLines,
+      lines[groupsRange.start],
+      ...newGroupsLines,
+      ...lines.slice(anchorRange.start),
+    ].join('\n');
+
+    // 校验：重新解析并比对 proxies 名序列
+    let parsed;
+    try {
+      parsed = yaml.load(newText);
+    } catch (err) {
+      throw new Error(`生成的新内容 YAML 解析失败，未写盘：${err.message}`);
+    }
+    const gotNames = Array.isArray(parsed && parsed.proxies) ? parsed.proxies.map(p => p && p.name) : [];
+    if (JSON.stringify(gotNames) !== JSON.stringify(usNames)) {
+      throw new Error('生成结果校验不一致，未写盘');
+    }
+
+    // 备份 + 写入
+    const d = new Date();
+    const pad = n => String(n).padStart(2, '0');
+    const stamp = `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+    const backupPath = `${targetPath}.bak.${stamp}`;
+    fs.copyFileSync(targetPath, backupPath);
+    fs.writeFileSync(targetPath, newText, 'utf8');
+
+    return {
+      ok: true,
+      usCount: usNodes.length,
+      added,
+      updated,
+      unchanged: usNodes.length - added - updated,
+      removed,
+      backupPath,
+      targetPath,
+    };
+  }
+
   async function prepareRuntimeConfig(mihomoCfg) {
     const sourceType = mihomoCfg?.sourceType === 'file' ? 'file' : 'url';
     let rawYaml = '';
@@ -1213,6 +1341,7 @@ function createManager(dataDir) {
     logPath,
     readLogTail,
     updateSubscription,
+    syncUsNodes,
     prepareRuntimeConfig,
     auditSourceConfig,
     getStatus,
@@ -1234,6 +1363,7 @@ module.exports = {
   generateSecret,
   defaultBinaryCandidates,
   detectBinary,
+  isUsNodeName,
   validateSubscriptionYaml,
   stripConflictTopKeys,
   ensureSnifferOverride,

@@ -6,6 +6,7 @@ const DEFAULT_MIHOMO_CONFIG = {
   sourceType: 'url',
   subscriptionUrl: '',
   localConfigPath: '',
+  usSyncTargetPath: '/opt/homebrew/etc/mihomo/config.yaml',
   port: 7890,
   ctrlPort: 19090,
   secret: '',
@@ -186,6 +187,9 @@ class Config {
       sourceType: src.sourceType === 'file' ? 'file' : 'url',
       subscriptionUrl: typeof src.subscriptionUrl === 'string' ? src.subscriptionUrl.trim() : '',
       localConfigPath: typeof src.localConfigPath === 'string' ? src.localConfigPath.trim() : '',
+      usSyncTargetPath: typeof src.usSyncTargetPath === 'string' && src.usSyncTargetPath.trim()
+        ? src.usSyncTargetPath.trim()
+        : DEFAULT_MIHOMO_CONFIG.usSyncTargetPath,
       port,
       ctrlPort,
       secret: typeof src.secret === 'string' ? src.secret.trim() : '',

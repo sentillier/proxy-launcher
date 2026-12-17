@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -1037,6 +1038,160 @@ test('tailscale manager: skipProbe, GUI/CLI start & stop, targeted serve toggle,
   }
 });
 
+test('tailscale LocalAPI probing, macOS app-bundle CLI gating, and status cache', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-ts-localapi-'));
+  const macSysDir = path.join(tmpDir, 'macsys');
+  fs.mkdirSync(macSysDir, { recursive: true });
+
+  // Wrapper script pointing to Tailscale.app should be detected as macOS app-bundle CLI
+  const wrapperPath = path.join(tmpDir, 'tailscale-wrapper');
+  fs.writeFileSync(wrapperPath, '#!/bin/sh\nexec /Applications/Tailscale.app/Contents/MacOS/Tailscale "$@"\n', 'utf8');
+  assert.equal(tailscale.isMacAppBundleCli('/Applications/Tailscale.app/Contents/MacOS/Tailscale', 'darwin'), true);
+  assert.equal(tailscale.isMacAppBundleCli(wrapperPath, 'darwin'), true);
+  assert.equal(tailscale.isMacAppBundleCli('/opt/homebrew/bin/tailscale', 'darwin'), false);
+  assert.equal(tailscale.isMacAppBundleCli('/usr/bin/tailscale', 'linux'), false);
+
+  const token = 'test-ro-token-12345';
+  let apiStatusHits = 0;
+  let apiServeHits = 0;
+  let backendState = 'Running';
+
+  const server = http.createServer((req, res) => {
+    const expectedAuth = `Basic ${Buffer.from(`:${token}`).toString('base64')}`;
+    if (req.headers.host !== 'local-tailscaled.sock' || req.headers.authorization !== expectedAuth) {
+      res.writeHead(403);
+      res.end('forbidden');
+      return;
+    }
+    if (req.url === '/localapi/v0/status') {
+      apiStatusHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        Version: '1.106.6-1-t30c547a20',
+        BackendState: backendState,
+        TailscaleIPs: backendState === 'Running' ? ['100.94.77.6'] : [],
+        Self: { DNSName: 'mba.tail1bc716.ts.net.', HostName: 'MBA', Relay: 'sfo' },
+        CertDomains: ['mba.tail1bc716.ts.net'],
+        Peer: {},
+      }));
+      return;
+    }
+    if (req.url === '/localapi/v0/serve-config') {
+      apiServeHits += 1;
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({
+        Web: { 'mba.tail1bc716.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:58470' } } } },
+      }));
+      return;
+    }
+    res.writeHead(404);
+    res.end('not found');
+  });
+
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+
+  try {
+    fs.symlinkSync(String(port), path.join(macSysDir, 'ipnport'));
+    fs.writeFileSync(path.join(macSysDir, `sameuserproof-ro-${port}`), `${token}\n`, 'utf8');
+
+    const ep = tailscale.discoverLocalApiEndpoint({ platform: 'darwin', macSysDir, unixSocketPaths: [] });
+    assert.deepEqual(ep, { kind: 'tcp', host: '127.0.0.1', port, token });
+
+    // 1) LocalAPI succeeds without ever calling execFile, even when Tailscale.app is not running
+    const cliCalls = [];
+    let guiRunning = false;
+    const mgrLocalApi = tailscale.createManager(tmpDir, {
+      platform: 'darwin',
+      homeDir: tmpDir,
+      localApiDir: macSysDir,
+      localApiSocketPaths: [],
+      statusCacheTtlMs: 15000,
+      detectGuiBinary: () => ({ found: true, path: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', bundlePath: '/Applications/Tailscale.app', source: 'detected' }),
+      detectCliBinary: () => ({ found: true, path: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', source: 'detected' }),
+      listProcesses: async () => (guiRunning
+        ? [{ pid: 4001, ppid: 1, comm: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', name: 'Tailscale' }]
+        : []),
+      execFile: async (bin, args) => {
+        cliCalls.push([bin, ...args]);
+        return { ok: true, code: 0, stdout: '', stderr: '' };
+      },
+    });
+
+    const st1 = await mgrLocalApi.getStatus({ mode: 'gui', servePort: 58470, serveHttpsPort: 443 }, null);
+    assert.equal(st1.probeSource, 'localapi');
+    assert.equal(st1.running, true);
+    assert.equal(st1.version, '1.106.6-1-t30c547a20');
+    assert.equal(st1.ipv4, '100.94.77.6');
+    assert.equal(st1.serve.active, true);
+    assert.equal(st1.serve.url, 'https://mba.tail1bc716.ts.net');
+    assert.equal(cliCalls.length, 0);
+    assert.equal(apiStatusHits, 1);
+    assert.equal(apiServeHits, 1);
+
+    // 2) Second call within TTL hits cache (no extra LocalAPI calls)
+    const st2 = await mgrLocalApi.getStatus({ mode: 'gui', servePort: 58470, serveHttpsPort: 443 }, null);
+    assert.equal(st2.running, true);
+    assert.equal(apiStatusHits, 1);
+
+    // 3) Changing guiRunning or passing forceRefresh invalidates cache immediately
+    guiRunning = true;
+    const st3 = await mgrLocalApi.getStatus({ mode: 'gui', servePort: 58470, serveHttpsPort: 443 }, null);
+    assert.equal(st3.guiRunning, true);
+    assert.equal(apiStatusHits, 2);
+
+    backendState = 'Stopped';
+    const st4 = await mgrLocalApi.getStatus({ mode: 'gui', servePort: 58470, serveHttpsPort: 443 }, null, null, { forceRefresh: true });
+    assert.equal(st4.running, false);
+    assert.equal(st4.backendState, 'Stopped');
+    assert.equal(apiStatusHits, 3);
+    assert.equal(cliCalls.length, 0);
+
+    // 4) Fallback CLI gating on macOS: when LocalAPI is unavailable and Tailscale.app is stopped,
+    //    NEVER invoke Tailscale.app/Contents/MacOS/Tailscale (neither status nor version)
+    const gatedCliCalls = [];
+    let gatedProcs = [];
+    const mgrGated = tailscale.createManager(tmpDir, {
+      platform: 'darwin',
+      homeDir: tmpDir,
+      localApiDir: path.join(tmpDir, 'nonexistent'),
+      localApiSocketPaths: [],
+      statusCacheTtlMs: 0,
+      detectGuiBinary: () => ({ found: true, path: '/Applications/Tailscale.app/Contents/MacOS/Tailscale', bundlePath: '/Applications/Tailscale.app', source: 'detected' }),
+      detectCliBinary: () => ({ found: true, path: wrapperPath, source: 'detected' }),
+      listProcesses: async () => gatedProcs,
+      execFile: async (bin, args) => {
+        gatedCliCalls.push([bin, ...args]);
+        if (args[0] === 'status') {
+          return {
+            ok: true,
+            code: 0,
+            stdout: JSON.stringify({ Version: '1.106.6', BackendState: 'Running', TailscaleIPs: ['100.94.77.6'], Self: {}, Peer: {} }),
+            stderr: '',
+          };
+        }
+        return { ok: true, code: 0, stdout: '{}', stderr: '' };
+      },
+    });
+
+    const stoppedRes = await mgrGated.getStatus({ mode: 'gui' }, null);
+    assert.equal(stoppedRes.running, false);
+    assert.equal(stoppedRes.backendState, 'Stopped');
+    assert.equal(stoppedRes.probeSource, 'none');
+    assert.equal(gatedCliCalls.length, 0);
+
+    // Once Tailscale.app (or standalone tailscaled) IS running, fallback CLI probing is allowed
+    gatedProcs = [{ pid: 5001, ppid: 1, comm: '/opt/homebrew/bin/tailscaled', name: 'tailscaled' }];
+    const daemonRes = await mgrGated.getStatus({ mode: 'cli' }, null);
+    assert.equal(daemonRes.running, true);
+    assert.equal(daemonRes.probeSource, 'cli');
+    assert.ok(gatedCliCalls.some(c => c[1] === 'status'));
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('proxy.pingTargets measures end-to-end TLS handshake RTT across HTTP, SOCKS5, and direct modes', async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-tls-ping-'));
   const keyPath = path.join(tmpDir, 'key.pem');
@@ -1726,3 +1881,110 @@ test('renderer openPbModal opens the CH02 dialog (no undeclared reference regres
   assert.match(els.pbManagedHint.textContent, /Unwrap :17890 -> :7890/);
   assert.match(els.pbManagedHint.textContent, /Managed rules: 3/);
 });
+
+test('mihomo.syncUsNodes replaces US proxies and refreshes group references', () => {
+  const yaml = require('js-yaml');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-us-sync-'));
+  try {
+    const mgr = mihomo.createManager(tmpDir);
+
+    // runtime.yaml（源）：2 个 US 节点 + 1 个非 US 节点
+    fs.writeFileSync(mgr.runtimePath, [
+      'proxies:',
+      "    - {name: '🇺🇸US 01', type: ss, server: 1.1.1.1, port: 443, cipher: aes-128-gcm, password: x}",
+      "    - {name: '🇯🇵JP 01', type: ss, server: 2.2.2.2, port: 443, cipher: aes-128-gcm, password: y}",
+      "    - {name: 'US backup', type: ss, server: 3.3.3.3, port: 443, cipher: aes-128-gcm, password: z}",
+      '',
+    ].join('\n'), 'utf8');
+
+    // 目标 config.yaml：旧 US 名 US 99 + HK + 一个不含 US 的组 + rule-anchor/rules
+    const targetPath = path.join(tmpDir, 'config.yaml');
+    const targetText = [
+      'port: 7890',
+      'proxies:',
+      "    - {name: '🇺🇸US 99', type: ss, server: 9.9.9.9, port: 443, cipher: aes-128-gcm, password: old}",
+      "    - {name: '🇭🇰HK 01', type: ss, server: 8.8.8.8, port: 443, cipher: aes-128-gcm, password: hk}",
+      'proxy-groups:',
+      "    - {name: Proxies, type: select, proxies: ['🇺🇸US 99', '🇭🇰HK 01']}",
+      '    - {name: DirectOnly, type: select, proxies: [DIRECT]}',
+      'rule-anchor:',
+      'rules:',
+      '    - MATCH,Proxies',
+      '',
+    ].join('\n');
+    fs.writeFileSync(targetPath, targetText, 'utf8');
+
+    const res = mgr.syncUsNodes({ usSyncTargetPath: targetPath });
+    assert.equal(res.ok, true);
+    assert.equal(res.usCount, 2);
+    assert.equal(res.added, 2);
+    assert.equal(res.updated, 0);
+    assert.equal(res.removed, 1);
+
+    const parsed = yaml.load(fs.readFileSync(targetPath, 'utf8'));
+    assert.deepEqual(parsed.proxies.map(p => p.name), ['🇺🇸US 01', 'US backup']);
+    assert.equal(parsed.port, 7890);
+    assert.deepEqual(parsed.rules, ['MATCH,Proxies']);
+
+    const proxiesGroup = parsed['proxy-groups'].find(g => g.name === 'Proxies');
+    assert.deepEqual(proxiesGroup.proxies, ['🇺🇸US 01', 'US backup', '🇭🇰HK 01']);
+    const directGroup = parsed['proxy-groups'].find(g => g.name === 'DirectOnly');
+    assert.deepEqual(directGroup.proxies, ['DIRECT']);
+
+    // 备份存在且等于写前原文
+    assert.ok(fs.existsSync(res.backupPath));
+    assert.equal(fs.readFileSync(res.backupPath, 'utf8'), targetText);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('mihomo.syncUsNodes fails safe when no US nodes or required sections missing', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pl-us-sync-err-'));
+  try {
+    const mgr = mihomo.createManager(tmpDir);
+    const targetPath = path.join(tmpDir, 'config.yaml');
+
+    // 源中无 US 节点 -> 抛错且不改动目标
+    fs.writeFileSync(mgr.runtimePath, [
+      'proxies:',
+      "    - {name: '🇯🇵JP 01', type: ss, server: 2.2.2.2, port: 443, cipher: aes-128-gcm, password: y}",
+      '',
+    ].join('\n'), 'utf8');
+    const targetOk = [
+      'proxies:',
+      "    - {name: '🇭🇰HK 01', type: ss, server: 8.8.8.8, port: 443, cipher: aes-128-gcm, password: hk}",
+      'proxy-groups:',
+      '    - {name: Proxies, type: select, proxies: [DIRECT]}',
+      'rule-anchor:',
+      'rules:',
+      '    - MATCH,Proxies',
+      '',
+    ].join('\n');
+    fs.writeFileSync(targetPath, targetOk, 'utf8');
+    assert.throws(() => mgr.syncUsNodes({ usSyncTargetPath: targetPath }), /US 节点/);
+    assert.equal(fs.readFileSync(targetPath, 'utf8'), targetOk);
+
+    // 目标缺少 rule-anchor -> 抛错且不改动目标
+    fs.writeFileSync(mgr.runtimePath, [
+      'proxies:',
+      "    - {name: '🇺🇸US 01', type: ss, server: 1.1.1.1, port: 443, cipher: aes-128-gcm, password: x}",
+      '',
+    ].join('\n'), 'utf8');
+    const targetNoAnchor = [
+      'proxies:',
+      "    - {name: '🇭🇰HK 01', type: ss, server: 8.8.8.8, port: 443, cipher: aes-128-gcm, password: hk}",
+      'proxy-groups:',
+      '    - {name: Proxies, type: select, proxies: [DIRECT]}',
+      'rules:',
+      '    - MATCH,Proxies',
+      '',
+    ].join('\n');
+    fs.writeFileSync(targetPath, targetNoAnchor, 'utf8');
+    assert.throws(() => mgr.syncUsNodes({ usSyncTargetPath: targetPath }), /rule-anchor/);
+    assert.equal(fs.readFileSync(targetPath, 'utf8'), targetNoAnchor);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+

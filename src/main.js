@@ -968,6 +968,26 @@ ipcMain.handle('mihomo:restart', async () => {
 });
 
 ipcMain.handle('mihomo:update-sub', async () => {
+  // 本地 YAML 文件模式：直接同步 US 节点到目标配置（原生实现，等价 update_mihomo_us.py）
+  if (cfg.data.mihomo.sourceType === 'file') {
+    log('sys', 'log.mihomoUsSyncRunning');
+    try {
+      const res = await mihomoMgr.syncUsNodes(cfg.data.mihomo);
+      const list = await launch.listProcesses();
+      const status = await mihomoMgr.getStatus(cfg.data.mihomo, cfg.data.mihomoRuntime, list);
+      log('ok', 'log.mihomoUsSyncOk', {
+        added: res.added,
+        updated: res.updated,
+        removed: res.removed,
+        count: res.usCount,
+      });
+      return { ok: true, mode: 'us-sync', mihomo: cfg.data.mihomo, status, result: res };
+    } catch (err) {
+      log('err', 'log.mihomoUsSyncFail', { reason: err.message });
+      return { ok: false, reason: err.message };
+    }
+  }
+
   log('sys', 'log.mihomoSubUpdating');
   try {
     const res = await mihomoMgr.updateSubscription(cfg.data.mihomo);
@@ -1437,7 +1457,7 @@ ipcMain.handle('mobilebridge:pick-path', async (e, { target = 'script' } = {}) =
 
 ipcMain.handle('tailscale:status', async () => {
   const list = await launch.listProcesses();
-  return tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list);
+  return tsMgr.getStatus(cfg.data.tailscale, cfg.data.tailscaleRuntime, list, { forceRefresh: true });
 });
 
 ipcMain.handle('tailscale:save-config', async (e, payload) => {

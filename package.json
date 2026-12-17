@@ -15,6 +15,9 @@
     "dist:linux": "electron-builder --linux AppImage deb",
     "dist:mac": "electron-builder --mac"
   },
+  "dependencies": {
+    "js-yaml": "^4.3.2"
+  },
   "devDependencies": {
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8"
@@ -25,6 +28,7 @@
     "copyright": "MIT",
     "files": [
       "src/**/*",
+      "node_modules/js-yaml/**/*",
       "package.json"
     ],
     "directories": {
